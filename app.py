@@ -659,7 +659,9 @@ div[data-testid="stMetricValue"] { font-variant-numeric: tabular-nums; }
 }
 .st-key-intro_population_rows,
 .st-key-intro_sample_rows {
-    flex: 1 1 0% !important;
+    flex: none !important;
+    height: 360px !important;
+    max-height: 360px !important;
     min-height: 0 !important;
     overflow: hidden !important;
 }
@@ -672,48 +674,65 @@ div[data-testid="stMetricValue"] { font-variant-numeric: tabular-nums; }
     max-height: 100% !important;
 }
 .st-key-intro_layout [data-testid="stCaptionContainer"] { margin-bottom: 0 !important; }
-/* Keep the two trailing expanders discreet and compact, never drawing
-   attention away from the chart above — content/behaviour unchanged. */
-.st-key-intro_layout [data-testid="stExpander"] {
-    margin: 0.1rem 0 !important;
-    border: none !important;
-    background: transparent !important;
+.st-key-intro_details {
+    margin-top: 0.65rem;
 }
-.st-key-intro_layout [data-testid="stExpander"] summary {
-    padding: 0.25rem 0.1rem !important;
-    min-height: auto !important;
-    font-size: 0.82rem !important;
-    color: #6b7280 !important;
-}
-/* Expanded explanations and tables need normal document flow. The fixed
-   intro height is for the compact chart view only; keeping it active while
-   an expander is open makes the expanded content overlap the workspace. */
-.st-key-intro_layout:has(details[open]) {
-    height: auto !important;
-    max-height: none !important;
-    overflow: visible !important;
-}
-.st-key-intro_layout:has(details[open]) > [data-testid="stVerticalBlock"],
-.st-key-intro_layout:has(details[open]) .st-key-intro_workspace,
-.st-key-intro_layout:has(details[open]) .st-key-intro_workspace [data-testid="stHorizontalBlock"],
-.st-key-intro_layout:has(details[open]) .st-key-intro_workspace [data-testid="stColumn"],
-.st-key-intro_layout:has(details[open]) .st-key-intro_workspace [data-testid="stColumn"] > [data-testid="stVerticalBlock"] {
-    height: auto !important;
-    max-height: none !important;
-}
-.st-key-intro_layout:has(details[open]) .st-key-intro_chart_frame,
-.st-key-intro_layout:has(details[open]) .st-key-intro_chart,
-.st-key-intro_layout:has(details[open]) .st-key-intro_data {
-    height: 360px !important;
-    max-height: 360px !important;
-}
-.st-key-intro_layout:has(details[open]) .st-key-intro_workspace [data-testid="stLayoutWrapper"]:has(.st-key-intro_data) {
-    height: 360px !important;
-    max-height: 360px !important;
+.st-key-intro_details [data-testid="stExpander"] {
+    margin: 0.45rem 0 !important;
+    border: 1px solid #D7DEE8 !important;
+    border-radius: 10px !important;
+    background: #FFFFFF !important;
     overflow: hidden !important;
 }
-.st-key-intro_layout:has(details[open]) [data-testid="stExpander"] {
-    flex: none !important;
+.st-key-intro_details [data-testid="stExpander"] summary {
+    padding: 0.7rem 0.9rem !important;
+    min-height: auto !important;
+    font-size: 0.9rem !important;
+    font-weight: 650 !important;
+    color: #24364B !important;
+}
+.st-key-intro_details [data-testid="stExpander"] details[open] > div {
+    padding: 0.2rem 0.9rem 0.85rem !important;
+}
+.intro-explain-card {
+    min-height: 7rem;
+    padding: 0.9rem 1rem;
+    border: 1px solid #D7DEE8;
+    border-radius: 9px;
+    background: #F8FAFC;
+}
+.intro-explain-card.sample {
+    border-top: 3px solid #2457E6;
+}
+.intro-explain-card.population {
+    border-top: 3px solid #F05A28;
+}
+.intro-explain-kicker {
+    margin: 0 0 0.3rem;
+    color: #64748B;
+    font-size: 0.7rem;
+    font-weight: 750;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+}
+.intro-explain-title {
+    margin: 0 0 0.3rem;
+    color: #1F2937;
+    font-weight: 700;
+}
+.intro-explain-copy {
+    margin: 0;
+    color: #475569;
+    line-height: 1.5;
+}
+.intro-explain-insight {
+    margin: 0.8rem 0 0.55rem;
+    padding: 0.7rem 0.9rem;
+    border-left: 3px solid #16A37A;
+    border-radius: 4px 8px 8px 4px;
+    background: #ECFDF5;
+    color: #145B49;
+    line-height: 1.5;
 }
 .st-key-intro_data [data-testid="stTextInput"] input,
 .st-key-intro_data [data-baseweb="select"] > div,
@@ -3140,7 +3159,7 @@ def _mount_student_table(frame: pd.DataFrame, key: str, selected_ids: tuple[int,
         },
         key=key,
         width="stretch",
-        height="stretch",
+        height=360,
         on_pick_change=lambda: None,
     )
     picked = result.get("pick") if result is not None else None
@@ -4096,13 +4115,14 @@ def render_introduction_tab(population, rng: np.random.Generator) -> None:
                 intro_view=view,
                 intro_highlights=highlights,
             )
-        slider_n = int(st.session_state.get("intro_sample_size", 100))
-        if view.sample is not None and view.sample.n != slider_n:
-            st.caption(
-                f"The slider is {slider_n:,}. The sample on the chart "
-                f"has {view.sample.n:,} students."
-            )
-        with st.expander("Population & sample tables", expanded=False):
+    slider_n = int(st.session_state.get("intro_sample_size", 100))
+    if view.sample is not None and view.sample.n != slider_n:
+        st.caption(
+            f"The slider is {slider_n:,}. The sample on the chart "
+            f"has {view.sample.n:,} students."
+        )
+    with st.container(key="intro_details"):
+        with st.expander("Explore the population and sample", expanded=False):
             if "intro_drawer_tab" not in st.session_state:
                 st.session_state.intro_drawer_tab = "Population"
             table_tab = st.segmented_control(
@@ -4123,23 +4143,49 @@ def render_introduction_tab(population, rng: np.random.Generator) -> None:
             st.markdown(f'<p class="drawer-student">{line}</p>', unsafe_allow_html=True)
             selected_ids = tuple(spec.student_id for spec in highlights)
             if table_tab == "Population":
+                st.caption(
+                    f"All {population.n:,} students. Browse the population "
+                    "or search by student ID."
+                )
                 _render_population_table(population, selected_ids)
             else:
+                st.caption(
+                    "The students in the current random sample; redraw to see "
+                    "a different group."
+                )
                 _render_sample_table(population, view, selected_ids)
-        with st.expander("How this works"):
+        with st.expander("What the estimates mean", expanded=False):
+            sample_col, population_col = st.columns(2, gap="medium")
+            with sample_col:
+                st.markdown(
+                    '<div class="intro-explain-card sample">'
+                    '<p class="intro-explain-kicker">Sample estimate</p>'
+                    '<p class="intro-explain-title">Fit using the sampled students</p>'
+                    '<p class="intro-explain-copy">The blue line is estimated '
+                    "from the current random sample.</p></div>",
+                    unsafe_allow_html=True,
+                )
+                st.latex(r"\hat{Y} = \hat{\beta}_0 + \hat{\beta}_1X")
+            with population_col:
+                st.markdown(
+                    '<div class="intro-explain-card population">'
+                    '<p class="intro-explain-kicker">Population relationship</p>'
+                    '<p class="intro-explain-title">Average outcome at each X</p>'
+                    '<p class="intro-explain-copy">The orange line describes the '
+                    "average across all students.</p></div>",
+                    unsafe_allow_html=True,
+                )
+                st.latex(r"E[Y \mid X] = \beta_0 + \beta_1X")
             st.markdown(
-                f"**{_ALPHA_HAT}** and **{_BETA_HAT}** are the intercept and slope "
-                "fitted on the current sample. **β₀** and **β₁** are the population "
-                "coefficients, fitted on all 100,000 students. "
-                f"**{_ALPHA_HAT} − β₀** and **{_BETA_HAT} − β₁** are the sample estimate "
-                "minus the population coefficient. They fill in when the population "
-                "line is revealed. **Y_mean** is the average population outcome at a "
-                "given X — the population regression traces how that average changes "
-                "with X."
+                '<div class="intro-explain-insight"><strong>Why compare them?</strong> '
+                f"The differences, {_ALPHA_HAT} − β₀ and {_BETA_HAT} − β₁, "
+                "show how far this sample’s estimates are from the population "
+                "values. A new random sample will usually give a different gap."
+                "</div>",
+                unsafe_allow_html=True,
             )
             st.caption(population_cloud_caption(population.n))
-            st.caption(DRAWER_INTRO)
-            st.caption(SELECTION_NOTE)
+            st.caption(f"{DRAWER_INTRO} {SELECTION_NOTE}")
 
 
 def _dist_number(value: float | None) -> str:
