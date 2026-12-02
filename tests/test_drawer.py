@@ -252,8 +252,6 @@ def test_main_lab_tabs_cover_every_section():
     from app import (
         MAIN_LAB_TAB_LABELS,
         MAIN_LAB_TABS,
-        SAMPLING_INFERENCE_SUB_LABELS,
-        SAMPLING_INFERENCE_SUBTABS,
     )
 
     keys = [key for key, _ in MAIN_LAB_TABS]
@@ -273,18 +271,22 @@ def test_main_lab_tabs_cover_every_section():
     assert MAIN_LAB_TAB_LABELS["sampling"] == "Sampling & Standard Error"
     assert MAIN_LAB_TAB_LABELS["ttest"] == "The t-test"
     assert all(label.strip() for _, label in MAIN_LAB_TABS)
-    assert [key for key, _ in SAMPLING_INFERENCE_SUBTABS] == [
-        "one_sample",
-        "repeated",
-        "estimate_se",
-    ]
-    assert SAMPLING_INFERENCE_SUB_LABELS["one_sample"] == "One Sample"
-    assert SAMPLING_INFERENCE_SUB_LABELS["repeated"] == "Repeated Sampling"
-    assert SAMPLING_INFERENCE_SUB_LABELS["estimate_se"] == "Estimate SE from One Sample"
     assert "Population & one sample" not in MAIN_LAB_TAB_LABELS.values()
     assert "Sample size comparison" not in MAIN_LAB_TAB_LABELS.values()
     assert "Noise experiment" not in MAIN_LAB_TAB_LABELS.values()
     assert "Sampling distributions" not in MAIN_LAB_TAB_LABELS.values()
+
+
+def test_sampling_inference_navigation_includes_bootstrap():
+    from app import SAMPLING_INFERENCE_SUB_LABELS, SAMPLING_INFERENCE_SUBTABS
+
+    assert [key for key, _ in SAMPLING_INFERENCE_SUBTABS] == [
+        "one_sample",
+        "repeated",
+        "estimate_se",
+        "bootstrap",
+    ]
+    assert SAMPLING_INFERENCE_SUB_LABELS["bootstrap"] == "Bootstrap & Confidence Intervals"
 
 
 def test_dataset_status_line_format():

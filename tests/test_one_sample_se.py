@@ -6,10 +6,11 @@ import numpy as np
 import pytest
 
 from src.charts import comparison_histogram, distribution_scatter
-from src.regression import fit_ols
+from src.regression import fit_ols, fit_ols_many
 from src.sampling import draw_sample
 from src.sampling_distributions import (
     OneSampleState,
+    bootstrap_slope,
     histogram_density,
     new_experiment,
     normal_density,
@@ -51,6 +52,40 @@ def test_standard_errors_are_undefined_without_residual_degrees_of_freedom():
     flat = one_sample_standard_errors(np.array([2.0, 2.0, 2.0, 2.0]), np.array([1.0, 2.0, 3.0, 4.0]))
     assert flat.se_beta is None
     assert flat.residual_sd is None
+
+
+def test_bootstrap_slope_resamples_paired_rows_and_builds_percentile_interval():
+    x = np.array([0.0, 1.0, 2.0, 3.0, 4.0, 5.0])
+    y = np.array([1.0, 3.0, 2.0, 7.0, 6.0, 11.0])
+    repetitions = 250
+    seed = 41
+
+    result = bootstrap_slope(
+        x,
+        y,
+        repetitions=repetitions,
+        rng=np.random.default_rng(seed),
+    )
+
+    rng = np.random.default_rng(seed)
+    indices = rng.integers(0, len(x), size=(repetitions, len(x)))
+    _, expected_slopes = fit_ols_many(x[indices], y[indices])
+    expected_slopes = expected_slopes[np.isfinite(expected_slopes)]
+    assert result.estimates == pytest.approx(expected_slopes)
+    assert result.standard_error == pytest.approx(np.std(expected_slopes, ddof=1))
+    assert result.ci_lower == pytest.approx(np.quantile(expected_slopes, 0.025))
+    assert result.ci_upper == pytest.approx(np.quantile(expected_slopes, 0.975))
+    assert result.requested_repetitions == repetitions
+
+
+def test_bootstrap_slope_rejects_samples_without_enough_observations():
+    with pytest.raises(ValueError, match="at least three observations"):
+        bootstrap_slope(
+            np.array([1.0, 2.0]),
+            np.array([3.0, 4.0]),
+            repetitions=100,
+            rng=np.random.default_rng(1),
+        )
 
 
 def test_another_sample_leaves_the_reference_distribution_untouched(population):

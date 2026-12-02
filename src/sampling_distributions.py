@@ -382,6 +382,17 @@ class OneSampleError:
     sxx: float | None
 
 
+@dataclass(frozen=True)
+class BootstrapSlopeResult:
+    """Slope estimates and percentile interval from paired bootstrap samples."""
+
+    estimates: np.ndarray
+    standard_error: float
+    ci_lower: float
+    ci_upper: float
+    requested_repetitions: int
+
+
 def one_sample_standard_errors(x: np.ndarray, y: np.ndarray) -> OneSampleError:
     """Homoskedastic OLS standard errors from this sample alone.
 
@@ -412,6 +423,52 @@ def one_sample_standard_errors(x: np.ndarray, y: np.ndarray) -> OneSampleError:
         se_alpha=float(se_alpha),
         se_beta=float(se_beta),
         sxx=sxx,
+    )
+
+
+def bootstrap_slope(
+    x: np.ndarray,
+    y: np.ndarray,
+    *,
+    repetitions: int,
+    rng: np.random.Generator,
+) -> BootstrapSlopeResult:
+    """Estimate slope uncertainty by resampling observed (x, y) pairs.
+
+    Each bootstrap sample has the original sample size and is drawn with
+    replacement. Degenerate fits are omitted from the resulting distribution.
+    """
+    x_values = np.asarray(x, dtype=np.float64)
+    y_values = np.asarray(y, dtype=np.float64)
+    if x_values.ndim != 1 or y_values.ndim != 1 or x_values.shape != y_values.shape:
+        raise ValueError("x and y must be one-dimensional arrays of the same length")
+    if x_values.size < 3:
+        raise ValueError("at least three observations are required for bootstrap")
+    if not np.isfinite(x_values).all() or not np.isfinite(y_values).all():
+        raise ValueError("x and y must contain only finite values")
+    count = int(repetitions)
+    if count < 2:
+        raise ValueError("at least two bootstrap repetitions are required")
+
+    sample_size = int(x_values.size)
+    estimates: list[np.ndarray] = []
+    batch_size = 128
+    for start in range(0, count, batch_size):
+        batch_count = min(batch_size, count - start)
+        indices = rng.integers(0, sample_size, size=(batch_count, sample_size))
+        _, slopes = fit_ols_many(x_values[indices], y_values[indices])
+        estimates.append(slopes[np.isfinite(slopes)])
+
+    finite_slopes = np.concatenate(estimates)
+    if finite_slopes.size < 2:
+        raise ValueError("fewer than two non-degenerate bootstrap fits were produced")
+    lower, upper = np.quantile(finite_slopes, [0.025, 0.975])
+    return BootstrapSlopeResult(
+        estimates=finite_slopes,
+        standard_error=float(np.std(finite_slopes, ddof=1)),
+        ci_lower=float(lower),
+        ci_upper=float(upper),
+        requested_repetitions=count,
     )
 
 

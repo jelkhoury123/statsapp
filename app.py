@@ -132,6 +132,7 @@ from src.sampling import draw_sample
 from src.sampling_distributions import (
     add_draws,
     can_show_normal,
+    bootstrap_slope,
     estimate_mean,
     estimate_sd,
     experiment_for_sample_size,
@@ -164,6 +165,7 @@ SAMPLING_INFERENCE_SUBTABS: tuple[tuple[str, str], ...] = (
     ("one_sample", "Draw a Sample"),
     ("repeated", "Sampling Variability"),
     ("estimate_se", "Estimating Standard Error"),
+    ("bootstrap", "Bootstrap & Confidence Intervals"),
 )
 SAMPLING_INFERENCE_SUB_LABELS = dict(SAMPLING_INFERENCE_SUBTABS)
 
@@ -4653,6 +4655,16 @@ _ONE_INTRO = (
     "its slope?</p>"
 )
 
+_BOOTSTRAP_INTRO = (
+    '<div class="dist-step-one"></div>'
+    '<p class="dist-intro">We have an OLS formula for the slope SE. What if a '
+    "statistic has no easy standard-error formula?</p>"
+    '<p class="dist-hint">Bootstrap offers another route: repeatedly resample '
+    "the same observed student rows with replacement, refit the line, and use "
+    "the resulting slopes to estimate uncertainty. We start with the slope; "
+    "the same idea applies to harder-to-derive statistics.</p>"
+)
+
 
 def _noise_scaled_one_sample(population, one, noise_level: float):
     """Scale this sample's residuals around the population line by noise_level."""
@@ -4924,7 +4936,7 @@ def _render_null_slope(sample_size: int, draw: bool, true_beta: float) -> None:
 
 
 def render_sampling_inference_tab(population, rng: np.random.Generator) -> None:
-    """Sampling & Uncertainty: Draw a Sample plus the repeated/estimate-SE steps."""
+    """Sampling & Uncertainty: sample, variability, SE, and bootstrap steps."""
     if st.session_state.get("sampling_inference_sub") not in SAMPLING_INFERENCE_SUB_LABELS:
         st.session_state.sampling_inference_sub = "one_sample"
     sub = st.segmented_control(
@@ -4941,7 +4953,7 @@ def render_sampling_inference_tab(population, rng: np.random.Generator) -> None:
         # Introduction owns its Load Dataset overlay.
         render_introduction_tab(population, rng)
         return
-    step = {"repeated": "repeated", "estimate_se": "one"}[sub]
+    step = {"repeated": "repeated", "estimate_se": "one", "bootstrap": "bootstrap"}[sub]
     render_sampling_tab(population, rng, step=step)
     if _app_data_drawer_open():
         _dataset_overlay_dialog("sampling", population, rng=rng)
@@ -5970,6 +5982,198 @@ def _render_estimate_se(population, rng: np.random.Generator) -> None:
     st.markdown(_se_summary_html(error, display_experiment), unsafe_allow_html=True)
 
 
+def _bootstrap_slope_figure(
+    estimates: np.ndarray,
+    *,
+    sample_slope: float,
+    ci_lower: float,
+    ci_upper: float,
+    population_slope: float,
+) -> go.Figure:
+    fig = go.Figure()
+    fig.add_trace(
+        go.Histogram(
+            x=estimates,
+            nbinsx=36,
+            name="Bootstrap slopes",
+            marker=dict(color=BLUE, line=dict(width=0)),
+            hovertemplate="Slope %{x:.3f}<br>Frequency %{y}<extra></extra>",
+        )
+    )
+    fig.add_vline(x=sample_slope, line_color=BLUE, line_width=2.5, line_dash="dash")
+    fig.add_vline(x=ci_lower, line_color=GREY, line_width=1.8, line_dash="dot")
+    fig.add_vline(x=ci_upper, line_color=GREY, line_width=1.8, line_dash="dot")
+    fig.add_vline(x=population_slope, line_color=ORANGE, line_width=2.5)
+    fig.update_layout(
+        template="plotly_white",
+        height=360,
+        title=dict(text="Bootstrap distribution of slope estimates", x=0, xanchor="left"),
+        xaxis_title="Estimated slope β̂₁",
+        yaxis_title="Bootstrap resamples",
+        font=dict(family=FONT, color=INK),
+        margin=dict(l=52, r=18, t=48, b=48),
+        bargap=0.06,
+        showlegend=False,
+        paper_bgcolor="white",
+        plot_bgcolor="white",
+        uirevision="bootstrap-slope",
+    )
+    return fig
+
+
+@st.fragment(key="dist_bootstrap")
+def _render_bootstrap(population, rng: np.random.Generator) -> None:
+    experiment = _dist_experiment(population)
+    pending_n = st.session_state.get("dist_sample_size", experiment.sample_size)
+    experiment = experiment_for_sample_size(
+        experiment,
+        int(pending_n),
+        population.hours_studied,
+        population.exam_score,
+        population.alpha,
+        population.beta,
+    )
+    one = one_sample_for_size(
+        st.session_state.get("dist_one_sample"),
+        experiment.sample_size,
+        experiment,
+    )
+    _sampling_status_row(population, experiment)
+    controls = st.container(horizontal=True, vertical_alignment="bottom", gap="small", wrap=False)
+    with controls:
+        sample_size = st.select_slider(
+            "Sample size (n)",
+            options=SAMPLE_SIZES,
+            value=experiment.sample_size,
+            key="dist_sample_size",
+            width=220,
+        )
+        draw_sample_button = st.button(
+            "Draw a sample" if one.x is None else "Draw another sample",
+            key="dist_bootstrap_draw_sample",
+            width=168,
+        )
+        repetitions = st.select_slider(
+            "Bootstrap resamples (B)",
+            options=[500, 1000, 2000],
+            value=1000,
+            key="dist_bootstrap_repetitions",
+            width=210,
+        )
+        run_bootstrap = st.button(
+            "Run bootstrap",
+            key="dist_bootstrap_run",
+            disabled=(one.x is None or one.sample_size != int(sample_size))
+            and not draw_sample_button,
+            type="primary",
+            width=150,
+        )
+
+    experiment = experiment_for_sample_size(
+        experiment,
+        int(sample_size),
+        population.hours_studied,
+        population.exam_score,
+        population.alpha,
+        population.beta,
+    )
+    one = one_sample_for_size(one, experiment.sample_size, experiment)
+    if draw_sample_button:
+        sample = draw_sample(population, experiment.sample_size, rng)
+        one = replace(one, x=sample.hours_studied, y=sample.exam_score)
+    st.session_state.dist_experiment = experiment
+    st.session_state.dist_one_sample = one
+
+    if one.x is None or one.y is None:
+        st.markdown(
+            '<div class="se-summary-empty"><strong>Start with one sample</strong>'
+            "<span>Draw a sample here or in Estimating Standard Error. "
+            "Bootstrap resampling will reuse that exact sample.</span></div>",
+            unsafe_allow_html=True,
+        )
+        return
+
+    if run_bootstrap:
+        st.session_state.pop("dist_bootstrap_result", None)
+        try:
+            result = bootstrap_slope(
+                one.x,
+                one.y,
+                repetitions=int(repetitions),
+                rng=rng,
+            )
+        except ValueError as exc:
+            st.error(f"Could not run the bootstrap: {exc}")
+        else:
+            st.session_state.dist_bootstrap_result = result
+            st.session_state.dist_bootstrap_x = np.array(one.x, copy=True)
+            st.session_state.dist_bootstrap_y = np.array(one.y, copy=True)
+            st.session_state.dist_bootstrap_result_repetitions = int(repetitions)
+
+    result = st.session_state.get("dist_bootstrap_result")
+    result_matches_sample = (
+        result is not None
+        and np.array_equal(st.session_state.get("dist_bootstrap_x"), one.x)
+        and np.array_equal(st.session_state.get("dist_bootstrap_y"), one.y)
+        and st.session_state.get("dist_bootstrap_result_repetitions") == int(repetitions)
+    )
+    if not result_matches_sample:
+        st.markdown(
+            '<p class="dist-hint">Run the bootstrap to build a distribution '
+            "from this sample. Changing the sample or B requires a new run.</p>",
+            unsafe_allow_html=True,
+        )
+        return
+
+    formula_error = one_sample_standard_errors(one.x, one.y)
+    repeated_sd = estimate_sd(experiment.betas)
+    sample_slope = formula_error.beta
+    st.plotly_chart(
+        _bootstrap_slope_figure(
+            result.estimates,
+            sample_slope=sample_slope,
+            ci_lower=result.ci_lower,
+            ci_upper=result.ci_upper,
+            population_slope=population.beta,
+        ),
+        width="stretch",
+        config=PLOTLY_CONFIG,
+        key="dist_bootstrap_histogram",
+    )
+    st.caption(
+        "Blue dashed: slope from this sample · dotted: 95% percentile limits · "
+        "orange: true population slope (available here because this is a simulator)."
+    )
+    metrics = st.columns(4, gap="small")
+    metrics[0].metric("OLS formula SE", _dist_number(formula_error.se_beta))
+    metrics[1].metric("Bootstrap SE", _dist_number(result.standard_error))
+    metrics[2].metric(
+        "95% percentile interval",
+        f"[{_dist_number(result.ci_lower)}, {_dist_number(result.ci_upper)}]",
+    )
+    metrics[3].metric(
+        "Repeated-sampling SD",
+        "Not available" if repeated_sd is None else _dist_number(repeated_sd),
+    )
+    if repeated_sd is None:
+        st.caption("Draw repeated samples in Sampling Variability to reveal the simulator's reference SD.")
+    st.markdown(
+        '<p class="dist-note-line">The OLS formula and the bootstrap estimate '
+        "the same repeated-sampling spread by different routes, so their "
+        "results can be close without matching exactly.</p>"
+        f'<p class="dist-note-line">The interval uses the central 95% of '
+        f"{result.estimates.size:,} non-degenerate bootstrap slopes "
+        f"({result.requested_repetitions:,} requested). In repeated use, a "
+        "well-calibrated 95% procedure captures the true slope about 95% of "
+        "the time; this one interval is not a 95% probability statement about "
+        "the fixed slope.</p>"
+        '<p class="dist-note-line">Bootstrap resampling does not create new '
+        "population data. Its reliability depends on the original sample "
+        "being informative and the observations being independent.</p>",
+        unsafe_allow_html=True,
+    )
+
+
 @st.fragment(key="dist_ttest")
 def _render_ttest_sampling(population, rng: np.random.Generator) -> None:
     """Null-slope t-test controls (fragment-scoped to avoid page flash)."""
@@ -6005,13 +6209,16 @@ def render_sampling_tab(
     *,
     step: str,
 ) -> None:
-    """Sampling-distributions body for one inference subtab (repeated / one / test)."""
-    if step not in ("repeated", "one", "test"):
+    """Render one sampling-inference step."""
+    if step not in ("repeated", "one", "test", "bootstrap"):
         step = "repeated"
     with st.container(key="dist_layout", gap="xxsmall"):
         if step == "one":
             st.markdown(_ONE_INTRO, unsafe_allow_html=True)
             _render_estimate_se(population, rng)
+        elif step == "bootstrap":
+            st.markdown(_BOOTSTRAP_INTRO, unsafe_allow_html=True)
+            _render_bootstrap(population, rng)
         elif step == "test":
             st.markdown(_TTEST_INTRO, unsafe_allow_html=True)
             _render_ttest_sampling(population, rng)
