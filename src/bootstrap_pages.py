@@ -488,6 +488,7 @@ def render_why_bootstrapping(population) -> None:
 
 
 def _boot_state(token) -> dict:
+    """The progressive bootstrap experiment. A new token (new sample or scenario) starts it afresh."""
     state = st.session_state.get("bs_boot")
     if state is None or state["token"] != token:
         state = {"token": token, "slopes": np.empty(0), "last_idx": None, "last_ab": None,
@@ -506,43 +507,100 @@ def _boot_plan(added: int) -> tuple[list[int], float]:
     return [base + (1 if i < extra else 0) for i in range(frames)], 0.06
 
 
-def _bootstrap_scatter(x, y, counts, alpha0, beta0, ab_star) -> go.Figure:
-    fig = go.Figure()
-    order = np.arange(x.size)
-    fig.add_trace(
-        go.Scatter(
-            x=x, y=y, mode="markers", name="Original sample",
-            marker=dict(color="rgba(148,163,184,0.55)", size=7),
-            customdata=np.column_stack([order + 1, counts]),
-            hovertemplate="Observation #%{customdata[0]}<br>x %{x:.2f}, y %{y:.1f}<br>Selected %{customdata[1]}×<extra></extra>",
+_TOY_COLOURS = {"A": "#2563EB", "C": "#9333EA", "E": "#0891B2", "F": "#16A34A", "H": "#DB2777"}
+
+
+def _toy_chip(letter: str, *, faded: bool = False) -> str:
+    colour = _TOY_COLOURS.get(letter, "#94A3B8")
+    style = (f"background:#F1F5F9;color:#94A3B8;border:1px dashed #CBD5E1;text-decoration:line-through;"
+             if faded else f"background:{colour};color:white;border:1px solid {colour};")
+    return (f'<span style="display:inline-block;width:1.55rem;height:1.55rem;line-height:1.45rem;'
+            f'text-align:center;border-radius:6px;font-weight:700;font-size:0.82rem;margin:0 0.12rem;{style}">'
+            f"{letter}</span>")
+
+
+def _toy_example_html() -> str:
+    original = "ABCDEFGH"
+    boot = "CACFHACE"
+    chosen = set(boot)
+    orig_row = "".join(_toy_chip(c, faded=c not in chosen) for c in original)
+    boot_row = "".join(_toy_chip(c) for c in boot)
+    counts = (f"Original sample size: <b>{len(original)}</b> · Bootstrap sample size: <b>{len(boot)}</b> · "
+              f"Unique observations selected: <b>{len(chosen)}</b> · Observations not selected: "
+              f"<b>{len(set(original) - chosen)}</b>")
+    label = "display:inline-block;width:8.2rem;font-size:0.8rem;color:#52606D;"
+    return (
+        '<div style="border:1px solid #E2E8F0;border-radius:10px;padding:0.55rem 0.8rem;background:#fff;'
+        'margin:0.3rem 0 0.4rem 0;">'
+        f'<div style="margin-bottom:0.25rem;"><span style="{label}">Original sample</span>{orig_row}</div>'
+        f'<div style="margin-bottom:0.3rem;"><span style="{label}">Bootstrap sample</span>{boot_row}</div>'
+        f'<div style="font-size:0.78rem;color:#374151;">{counts}. C appears 3×, A 2×; B, D and G are left out.</div>'
+        '<div style="font-size:0.84rem;color:#1E293B;margin-top:0.3rem;">A bootstrap sample has the same size as the '
+        "original sample, but some observations appear multiple times while others are not selected. This changes "
+        "the fitted regression and therefore its estimated slope.</div></div>"
+    )
+
+
+_ALGORITHM_HTML = (
+    '<div style="display:grid;grid-template-columns:repeat(5,1fr);gap:0.4rem;margin:0.35rem 0 0.2rem 0;">'
+    + "".join(
+        f'<div style="border:1px solid #BFDBFE;background:#EFF6FF;border-radius:8px;padding:0.35rem 0.5rem;'
+        f'font-size:0.8rem;line-height:1.1rem;color:#1E3A8A;"><b>{i}.</b> {text}</div>'
+        for i, text in enumerate(
+            [
+                "Draw <b>n</b> observations from the original sample, <b>with replacement</b>.",
+                "Fit a new regression using these observations.",
+                "Record the estimated slope β̂₁*.",
+                "Add the slope to the bootstrap distribution.",
+                "Repeat <b>B</b> times.",
+            ],
+            start=1,
         )
     )
+    + "</div>"
+    + '<p class="dist-takeaway">Each value in the bootstrap histogram represents the slope of an entire '
+    "regression, not an individual student.</p>"
+)
+
+
+def _bootstrap_scatter(x, y, ids, counts, alpha0, beta0, ab_star) -> go.Figure:
+    fig = go.Figure()
     chosen = counts > 0
+    hover = ("Student #%{customdata[0]}<br>X = %{x:.2f} h<br>Y = %{y:.1f}<br>"
+             "Selected %{customdata[1]}× in latest resample<extra></extra>")
+    rest = ~chosen
+    fig.add_trace(
+        go.Scatter(
+            x=x[rest], y=y[rest], mode="markers", name="Not selected in latest resample",
+            marker=dict(color="rgba(148,163,184,0.7)", size=7),
+            customdata=np.column_stack([ids[rest], counts[rest]]), hovertemplate=hover,
+        )
+    )
     if chosen.any():
         fig.add_trace(
             go.Scatter(
-                x=x[chosen], y=y[chosen], mode="markers", name="In bootstrap sample",
+                x=x[chosen], y=y[chosen], mode="markers", name="Selected (size = times selected)",
                 marker=dict(color=BLUE, size=5 + 5 * counts[chosen], opacity=0.8, line=dict(color="white", width=0.8)),
-                customdata=np.column_stack([order[chosen] + 1, counts[chosen]]),
-                hovertemplate="Observation #%{customdata[0]}<br>Selected %{customdata[1]}×<extra></extra>",
+                customdata=np.column_stack([ids[chosen], counts[chosen]]), hovertemplate=hover,
             )
         )
     gx = np.array([0.0, 10.0])
-    fig.add_trace(go.Scatter(x=gx, y=alpha0 + beta0 * gx, mode="lines", name="Original fit",
-                             line=dict(color=INK, width=2, dash="dash")))
+    fig.add_trace(go.Scatter(x=gx, y=alpha0 + beta0 * gx, mode="lines", name="Original regression",
+                             line=dict(color=INK, width=2, dash="dash"), hoverinfo="skip"))
     if ab_star is not None and np.isfinite(ab_star[1]):
-        fig.add_trace(go.Scatter(x=gx, y=ab_star[0] + ab_star[1] * gx, mode="lines", name="Latest bootstrap fit",
-                                 line=dict(color=BLUE, width=2.6)))
-    _layout(fig, title="Bootstrap resampling: rows drawn from the original sample",
+        fig.add_trace(go.Scatter(x=gx, y=ab_star[0] + ab_star[1] * gx, mode="lines", name="Latest bootstrap regression",
+                                 line=dict(color=BLUE, width=2.6), hoverinfo="skip"))
+    _layout(fig, title="Bootstrap resampling of the original sample",
             x_title="Hours studied (x)", y_title="Exam score (y)")
     fig.update_xaxes(range=[0, 10])
     fig.update_layout(uirevision="bs-boot-scatter")
     return fig
 
 
-def _bootstrap_hist(slopes, *, beta0, rep, true_beta, show_pop: bool, centred: bool, se_ref: float) -> go.Figure:
+def _bootstrap_hist(slopes, *, beta0, latest, rep, true_beta, show_pop: bool, centred: bool, se_ref: float) -> go.Figure:
     boot = np.asarray(slopes)
     pop_vals = rep.betas
+    shift_boot = beta0 if centred else 0.0
     if centred:
         boot = boot - beta0
         pop_vals = pop_vals - true_beta
@@ -554,29 +612,59 @@ def _bootstrap_hist(slopes, *, beta0, rep, true_beta, show_pop: bool, centred: b
     fig = go.Figure()
     if show_pop:
         fig.add_trace(_hist_bars(pop_vals, edges, density=True, name="Population sampling distribution",
-                                 color=GREY, opacity=0.45))
+                                 color=ORANGE, opacity=0.35))
     fig.add_trace(_hist_bars(boot, edges, density=show_pop, name="Bootstrap distribution", color=BLUE,
-                             opacity=0.65 if show_pop else 1.0))
+                             opacity=0.6 if show_pop else 0.85))
     if centred:
-        fig.add_vline(x=0, line_color=INK, line_width=1.6)
-        x_title = f"{B_HAT}* − {B_HAT} (bootstrap)   ·   {B_HAT} − β₁ (population)"
+        fig.add_vline(x=0, line_color=INK, line_width=2, line_dash="dash",
+                      annotation_text="0 = own centre", annotation_position="top left", annotation_font_size=11)
+        x_title = f"Deviation: {B_HAT}* − {B_HAT} (bootstrap) and {B_HAT} − β₁ (population)"
     else:
-        fig.add_vline(x=beta0, line_color=INK, line_width=2, line_dash="dash")
-        if boot.size:
-            fig.add_vline(x=float(np.nanmean(boot)), line_color=BLUE, line_width=2)
+        fig.add_vline(x=beta0, line_color=INK, line_width=2, line_dash="dash",
+                      annotation_text=f"original {B_HAT}", annotation_position="top left", annotation_font_size=11)
         if show_pop:
-            fig.add_vline(x=true_beta, line_color=ORANGE, line_width=2.4)
+            fig.add_vline(x=true_beta, line_color=ORANGE, line_width=2.4,
+                          annotation_text="true β₁", annotation_position="bottom right", annotation_font_size=11)
         x_title = f"Bootstrap slope {B_HAT}*"
+    if latest is not None and np.isfinite(latest):
+        fig.add_vline(x=latest - shift_boot, line_color=BLUE, line_width=3,
+                      annotation_text=f"latest {B_HAT}*", annotation_position="top right",
+                      annotation_font=dict(size=11, color=BLUE))
     _layout(fig, title="Bootstrap distribution of the slope", x_title=x_title,
-            y_title="Density" if show_pop else "Bootstrap samples")
+            y_title="Density" if show_pop else "Number of bootstrap regressions")
     fig.update_layout(barmode="overlay", bargap=0, showlegend=show_pop, uirevision="bs-boot-hist")
     return fig
+
+
+def _pct(value: float, ref: float) -> str:
+    if not (np.isfinite(value) and np.isfinite(ref) and ref > 0):
+        return "—"
+    pct = round(100.0 * (value - ref) / ref)
+    return "0%" if pct == 0 else f"{pct:+d}%"
+
+
+def _se_table_html(rows) -> str:
+    head = ("<tr style=\"border-bottom:1px solid #CBD5E1;text-align:left;color:#12263a;\">"
+            "<th>Method</th><th>Estimated SE</th><th>Difference vs benchmark</th><th>Available in real research?</th></tr>")
+    body = "".join(
+        f'<tr style="border-bottom:1px solid #E2E8F0;"><td><span style="color:{c};font-weight:700;">●</span> {m}</td>'
+        f"<td><b>{v}</b></td><td>{d}</td><td>{a}</td></tr>"
+        for m, v, d, a, c in rows
+    )
+    return f'<table style="width:100%;border-collapse:collapse;font-size:0.88rem;margin:0.3rem 0;">{head}{body}</table>'
+
+
+def _goto_confidence() -> None:
+    st.session_state.sampling_inference_sub = "confidence"
 
 
 @st.fragment
 def render_bootstrap_sampling(population) -> None:
     _md(
         '<p class="dist-intro">Can one sample imitate drawing new samples?</p>'
+        '<p class="dist-note-line">We continue the experiment from <i>Why Bootstrapping?</i>: the <b>same original '
+        "sample</b>, the same population settings and the same regression slope. Bootstrapping is another way of "
+        "estimating the uncertainty of that same coefficient.</p>"
         '<div class="dist-note-line" style="display:grid;grid-template-columns:1fr 1fr;gap:0.6rem 1.4rem;">'
         "<div><b>Repeated sampling</b> draws <i>new</i> observations from the population — impossible "
         "in real research.</div>"
@@ -584,6 +672,7 @@ def render_bootstrap_sampling(population) -> None:
         "Whole (xᵢ, yᵢ) pairs are copied, so the relationship between X and Y is preserved (pairs bootstrap).</div>"
         "</div>"
     )
+    _md(_toy_example_html())
     redraw = _scenario_controls("boot", population, draw_label="Draw another original sample")
     buttons = st.container(horizontal=True, vertical_alignment="bottom", gap="small")
     with buttons:
@@ -594,10 +683,12 @@ def render_bootstrap_sampling(population) -> None:
         reset = st.button("Reset", key="bs_boot_reset")
         show_pop = st.toggle("Show population sampling distribution", key="bs_boot_show_pop")
         centred = st.toggle("Centre both distributions", key="bs_boot_centred", disabled=not show_pop)
+    _md(_ALGORITHM_HTML)
 
     pop = _pop(population)
     idx = _sample_idx(population)
     x, y = pop.x[idx], pop.y[idx]
+    ids = np.asarray(population.student_id)[idx]
     n = int(idx.size)
     token = _token(population, idx)
     if reset or redraw:
@@ -605,8 +696,10 @@ def render_bootstrap_sampling(population) -> None:
     state = _boot_state(token)
     a0, b0, se0 = ols_rows(x, y)
     alpha0, beta0, se_classical = float(a0[0]), float(b0[0]), float(se0[0])
+    # Same cached repeated-sampling run as Why Bootstrapping? (same scenario, same n).
     rep = _repeated(pop, population.sha256, _scenario(), n)
     se_ref = max(rep.observed_se, se_classical) if np.isfinite(se_classical) else rep.observed_se
+    centred_on = bool(show_pop and centred)
 
     added = 1000 if r1000 else 100 if r100 else 10 if r10 else 1 if r1 else 0
     left, right = st.columns(2, gap="medium")
@@ -616,38 +709,38 @@ def render_bootstrap_sampling(population) -> None:
     with right:
         hist_slot = st.empty()
         stat_slot = st.empty()
+    wrap = '<p class="dist-stat" style="height:auto;overflow:visible;flex-wrap:wrap;white-space:normal;row-gap:0.15rem;column-gap:1rem;">'
 
     def paint() -> None:
         last = state["last_idx"]
         counts = selection_counts(last, n) if last is not None else np.zeros(n, dtype=np.int64)
         scatter_slot.plotly_chart(
-            _bootstrap_scatter(x, y, counts, alpha0, beta0, state["last_ab"]),
+            _bootstrap_scatter(x, y, ids, counts, alpha0, beta0, state["last_ab"]),
             width="stretch", config=PLOTLY_CONFIG,
         )
         unique = int((counts > 0).sum())
         latest = state["last_ab"][1] if state["last_ab"] is not None else float("nan")
         info_slot.markdown(
-            '<p class="dist-stat">'
-            f"<span>Original n = {n}</span>"
-            f"<span>Bootstrap sample size = {n if last is not None else 0}</span>"
-            f"<span>Unique rows selected = {unique if last is not None else '—'}</span>"
-            f"<span>Not selected = {n - unique if last is not None else '—'}</span>"
-            f'<span class="est">Latest {B_HAT}* = {_num(latest)}</span></p>',
+            wrap
+            + f"<span>Original {B_HAT} = <b>{_num(beta0)}</b></span>"
+            + f'<span class="est">Latest bootstrap {B_HAT}* = <b>{_num(latest)}</b></span>'
+            + f"<span>n = {n} · bootstrap sample size = {n if last is not None else 0}</span>"
+            + f"<span>Unique rows selected = {unique if last is not None else '—'} · "
+            + f"not selected = {n - unique if last is not None else '—'}</span></p>",
             unsafe_allow_html=True,
         )
         slopes = state["slopes"]
         hist_slot.plotly_chart(
-            _bootstrap_hist(slopes, beta0=beta0, rep=rep, true_beta=pop.true_beta,
-                            show_pop=bool(show_pop), centred=bool(show_pop and centred), se_ref=se_ref),
+            _bootstrap_hist(slopes, beta0=beta0, latest=latest, rep=rep, true_beta=pop.true_beta,
+                            show_pop=bool(show_pop), centred=centred_on, se_ref=se_ref),
             width="stretch", config=PLOTLY_CONFIG,
         )
         finite = slopes[np.isfinite(slopes)]
         stat_slot.markdown(
-            '<p class="dist-stat">'
-            f"<span>Original {B_HAT} = {_num(beta0)}</span>"
-            f'<span class="est">Mean {B_HAT}* = {_num(float(finite.mean()) if finite.size else float("nan"))}</span>'
-            f"<span>B = {slopes.size:,}</span>"
-            f"<span>Bootstrap SE = {_num(bootstrap_se(slopes))}</span></p>",
+            wrap
+            + f"<span>B = <b>{slopes.size:,}</b> bootstrap regressions</span>"
+            + f'<span class="est">Mean {B_HAT}* = {_num(float(finite.mean()) if finite.size else float("nan"))}</span>'
+            + f"<span>Bootstrap SE = <b>{_num(bootstrap_se(slopes))}</b></span></p>",
             unsafe_allow_html=True,
         )
 
@@ -672,37 +765,76 @@ def render_bootstrap_sampling(population) -> None:
             st.caption("Press “Resample 1” to draw a bootstrap sample.")
         else:
             counts = selection_counts(state["last_idx"], n)
-            table = pd.DataFrame({"Observation": np.arange(1, n + 1), "Hours studied": x.round(2),
-                                  "Exam score": y.round(1), "Times selected": counts})
+            table = pd.DataFrame({"Student ID": ids, "Hours studied (X)": x.round(2),
+                                  "Exam score (Y)": y.round(1), "Times selected": counts})
             st.dataframe(table.sort_values("Times selected", ascending=False), hide_index=True, height=260)
 
+    if show_pop:
+        _md(
+            '<p class="dist-note-line"><b>Two different centres.</b> The <span style="color:#EA580C;font-weight:650;">'
+            "population sampling distribution</span> is centred near the true slope β₁; the "
+            f'<span style="color:#1D4ED8;font-weight:650;">bootstrap distribution</span> is centred near the original '
+            f"estimate {B_HAT} = {_num(beta0)}. Both are shown as densities on common bins, because "
+            f"{REPEATED_R:,} population samples and B = {slopes.size:,} bootstrap regressions give raw counts on "
+            "different scales.</p>"
+            + ('<p class="dist-note-line"><b>Centred view:</b> subtracting β₁ from the population estimates and '
+               f"{B_HAT} from the bootstrap estimates compares spread and shape, independently of how far this "
+               "particular sample's estimate happened to land from β₁.</p>" if centred_on else "")
+        )
+    _md(
+        '<p class="dist-takeaway">The bootstrap attempts to reproduce sampling variability, not to recover the '
+        "unknown population slope directly.</p>"
+    )
+
+    observed = rep.observed_se
+    boot_se = bootstrap_se(slopes)
+    _md('<p class="dist-note-heading">Completing the comparison from Why Bootstrapping?</p>')
     st.latex(r"\widehat{SE}_{bootstrap}=\sqrt{\frac{1}{B-1}\sum_{b=1}^{B}\left(\hat\beta_{1,b}^{*}-\bar\beta_1^{*}\right)^2}")
-    m = st.columns(3)
-    m[0].metric("Observed repeated-sampling SE", _num(rep.observed_se),
-                help=f"Simulation benchmark: SD of {B_HAT} over {REPEATED_R:,} new population samples. Unavailable in real research.")
-    m[1].metric("Classical OLS SE", _num(se_classical), help="s / √Sxx from the original sample.")
-    m[2].metric("Bootstrap SE", _num(bootstrap_se(slopes)),
-                help="SD of the bootstrap slopes. Needs only the original sample.")
     _md(
-        '<p class="dist-note-heading">Reading the bootstrap</p><ul class="dist-learned-list">'
-        "<li><b>Why with replacement?</b> Drawing n rows <i>without</i> replacement from n rows just returns "
-        "the original sample in a different order — the slope would be identical every time and there would be "
-        "no variability to measure.</li>"
-        "<li><b>n versus B:</b> n is the number of real observations; B is the number of bootstrap replications. "
-        "Increasing B makes the bootstrap SE numerically more precise, but it creates no new information about "
-        "the population.</li>"
-        "<li><b>Different centres:</b> the population sampling distribution is centred near the true slope β₁; "
-        f"the bootstrap distribution is centred near this sample's {B_HAT}. The bootstrap aims to reproduce the "
-        "<i>spread and shape</i>, not the centre — use “Centre both distributions” to compare them.</li>"
-        "<li><b>Heteroscedasticity:</b> each resampled row carries its own error with it, so under independent "
-        "random sampling the pairs bootstrap estimates the slope's variability consistently even when the error "
-        "variance changes with X. It is an approximation, not a guarantee: for any single small sample it can "
-        "miss in either direction.</li></ul>"
+        _se_table_html([
+            ("Repeated population sampling", _num(observed), "Reference", "Generally no", ORANGE),
+            ("Classical OLS formula", _num(se_classical), _pct(se_classical, observed),
+             "Yes, but assumptions matter", INK),
+            ("Bootstrap", _num(boot_se), _pct(boot_se, observed), "Yes", BLUE),
+        ])
+    )
+    if not np.isfinite(boot_se):
+        verdict = "Resample to obtain a bootstrap SE and complete the table."
+    else:
+        err_c = abs(se_classical - observed)
+        err_b = abs(boot_se - observed)
+        closer = "the bootstrap" if err_b < err_c else "the classical formula"
+        verdict = (f"For this sample, <b>{closer}</b> is closer to the simulation benchmark "
+                   f"({_pct(boot_se, observed)} for bootstrap vs {_pct(se_classical, observed)} for classical). "
+                   "Both are estimates from one sample, so each has its own sampling variability: draw another "
+                   "original sample and the ranking can change. The question is which one is right <i>on average</i>.")
+        if slopes.size < 500:
+            verdict += f" With only B = {slopes.size:,} resamples, the bootstrap SE is still noisy — resample more."
+    _md(f'<p class="dist-note-line">{verdict}</p>')
+
+    _md(
+        '<p class="dist-note-heading">Why the pairs bootstrap handles heteroscedasticity</p>'
+        '<p class="dist-note-line">The classical OLS standard-error formula uses a common estimate of error variance. '
+        "Pairs bootstrap resamples entire (X, Y) observations, retaining the empirical relationship between X and the "
+        "dispersion of Y. It therefore does not require constant error variance to estimate sampling variability "
+        "consistently under appropriate independent random-sampling conditions.</p>"
+        '<ul class="dist-learned-list">'
+        "<li>The bootstrap does <b>not</b> remove heteroscedasticity or correct the regression slope — "
+        f"{B_HAT} is unchanged. It provides an alternative estimate of its <b>uncertainty</b>.</li>"
+        "<li>Its reliability depends on the quality and size of the original sample (n): a small or unusual sample "
+        "gives an unreliable bootstrap.</li>"
+        "<li>Increasing B reduces Monte Carlo noise in the bootstrap SE, but does not create additional information "
+        "about the population.</li>"
+        "<li><b>Why with replacement?</b> Drawing n rows <i>without</i> replacement from n rows just returns the "
+        "original sample in a different order — every slope would be identical.</li></ul>"
     )
     _md(
-        '<p class="dist-transition">We now have an estimate of the slope\'s sampling distribution from one sample. '
-        "How do we turn it into a range of plausible values for β₁?</p>"
+        '<p class="dist-transition">We have now estimated the sampling variability of the regression slope using only '
+        "one original sample, without assuming constant error variance. Can we use this bootstrap distribution to "
+        "construct a confidence interval for the unknown population slope?</p>"
     )
+    if st.button("Discover Confidence Intervals →", key="bs_boot_next", type="primary", on_click=_goto_confidence):
+        st.rerun(scope="app")
 
 
 # ── Page 6: Confidence Intervals ───────────────────────────────────────────
@@ -779,7 +911,14 @@ def render_confidence_intervals(population) -> None:
     x, y = pop.x[idx], pop.y[idx]
     n = int(idx.size)
     token = _token(population, idx)
-    slopes = _ci_slopes(x, y, token, int(B))
+    shared = st.session_state.get("bs_boot")
+    shared_slopes = None if shared is None or shared["token"] != token else shared["slopes"]
+    if shared_slopes is not None and int(np.isfinite(shared_slopes).sum()) >= 1000:
+        # Continue the Bootstrap Sampling experiment: same sample, same bootstrap slopes.
+        slopes = shared_slopes
+        st.caption(f"Using the {slopes.size:,} bootstrap slopes you generated in Bootstrap Sampling for this sample.")
+    else:
+        slopes = _ci_slopes(x, y, token, int(B))
     a0, b0, se0 = ols_rows(x, y)
     beta0, se_classical = float(b0[0]), float(se0[0])
     low_b, high_b = percentile_ci(slopes, float(level))
@@ -804,7 +943,7 @@ def render_confidence_intervals(population) -> None:
         fig.update_layout(showlegend=False, bargap=0)
         st.plotly_chart(fig, width="stretch", config=PLOTLY_CONFIG, key="bs_ci_hist")
         _md(
-            '<p class="dist-stat">'
+            '<p class="dist-stat" style="height:auto;overflow:visible;flex-wrap:wrap;white-space:normal;row-gap:0.15rem;column-gap:1rem;">'
             f"<span>Sample {B_HAT} = {_num(beta0)}</span>"
             f'<span class="est">Bootstrap {pct} CI [{_num(low_b)}, {_num(high_b)}]</span>'
             + (f'<span class="pop">True β₁ = {pop.true_beta:.3f}</span>' if reveal else "")
