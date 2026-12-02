@@ -168,8 +168,11 @@ def _layout(fig: go.Figure, *, title: str, x_title: str, y_title: str, height: i
         paper_bgcolor="white",
         plot_bgcolor="white",
         hoverlabel=dict(bgcolor="white", font_size=12, font_family=FONT),
-        legend=dict(orientation="h", yanchor="bottom", y=1.0, x=1, xanchor="right", font=dict(size=11)),
+        # Legend sits under the x-axis so it never collides with the title.
+        legend=dict(orientation="h", yanchor="top", y=-0.2, x=0, xanchor="left", font=dict(size=11)),
     )
+    if sum(1 for trace in fig.data if trace.showlegend is not False) >= 2:
+        fig.update_layout(margin=dict(b=92), height=height + 40)
     fig.update_xaxes(title_text=x_title, gridcolor=GRID, zeroline=False)
     fig.update_yaxes(title_text=y_title, gridcolor=GRID, zeroline=False)
     return fig
