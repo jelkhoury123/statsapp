@@ -108,3 +108,14 @@ def test_coverage_rates_are_sensible(population_arrays):
     assert 0.86 <= flat.bootstrap_rate <= 1.0
     het = coverage_experiment(build_scenario(x, y, Scenario(1.0, 5.0, "edges")), 100, 300, 400, 0.95, 6)
     assert het.bootstrap_rate > het.classical_rate
+
+
+def test_theoretical_error_sd_shapes(population_arrays):
+    x, y = population_arrays
+    grid = np.array([0.5, 5.0, 9.5])
+    flat = build_scenario(x, y, Scenario(1.0, 0.0, "edges")).error_sd(grid)
+    edges = build_scenario(x, y, Scenario(1.0, 3.0, "edges")).error_sd(grid)
+    middle = build_scenario(x, y, Scenario(1.0, 3.0, "middle")).error_sd(grid)
+    assert np.allclose(flat, flat[0])
+    assert edges[0] > edges[1] < edges[2]
+    assert middle[0] < middle[1] > middle[2]

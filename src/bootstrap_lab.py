@@ -48,6 +48,18 @@ class ScenarioPopulation:
     residual_sd: float  # SD of population residuals before scaling
     true_alpha: float
     true_beta: float
+    noise: float = 1.0
+
+    def error_sd(self, x_values: np.ndarray) -> np.ndarray:
+        """Theoretical conditional error SD σ(x) = noise · σ_r · √h(x).
+
+        The source residuals are homoscedastic (σ_r is constant across X),
+        so σ(x) is the simulator's true error SD at x. h is interpolated
+        from the population's own profile, so it uses the same normalisation.
+        """
+        order = np.argsort(self.x)
+        h = np.interp(np.asarray(x_values, dtype=np.float64), self.x[order], self.variance_weight[order])
+        return self.noise * self.residual_sd * np.sqrt(h)
 
 
 def variance_profile(x: np.ndarray, pattern: str, level: float) -> np.ndarray:
@@ -88,6 +100,7 @@ def build_scenario(
         residual_sd=float(residual.std()),
         true_alpha=float(truth.alpha),
         true_beta=float(truth.beta),
+        noise=float(scenario.noise),
     )
 
 

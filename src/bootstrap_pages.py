@@ -213,14 +213,18 @@ def _md(html: str) -> None:
     st.markdown(html, unsafe_allow_html=True)
 
 
-def _sample_scatter(x, y, alpha, beta, *, title: str, residuals: bool = True) -> go.Figure:
+def _sample_scatter(x, y, alpha, beta, *, title: str, residuals: bool = True, band=None) -> go.Figure:
+    """Sample scatter + fitted line. ``band`` = (grid, centre, sd) draws centre ± sd as a shaded envelope."""
     fig = go.Figure()
+    if band is not None:
+        _add_band(fig, *band, name="Theoretical error SD band: true line ± σ(x)")
     if residuals and np.isfinite(beta):
         fitted = alpha + beta * x
         ys = np.column_stack([y, fitted, np.full_like(y, np.nan)]).ravel()
         xs = np.column_stack([x, x, np.full_like(x, np.nan)]).ravel()
         fig.add_trace(
-            go.Scatter(x=xs, y=ys, mode="lines", line=dict(color="#94A3B8", width=1), hoverinfo="skip", name="Residuals")
+            go.Scatter(x=xs, y=ys, mode="lines", line=dict(color="#94A3B8", width=1), hoverinfo="skip",
+                       name="Residuals", showlegend=False)
         )
     fig.add_trace(
         go.Scatter(
@@ -240,7 +244,70 @@ def _sample_scatter(x, y, alpha, beta, *, title: str, residuals: bool = True) ->
     return fig
 
 
-# ── Page 4: Why Bootstrapping? ─────────────────────────────────────────────
+def _add_band(fig: go.Figure, grid, centre, sd, *, name: str) -> None:
+    fig.add_trace(go.Scatter(x=grid, y=centre + sd, mode="lines", line=dict(width=0), hoverinfo="skip", showlegend=False))
+    fig.add_trace(
+        go.Scatter(
+            x=grid, y=centre - sd, mode="lines", line=dict(width=0), fill="tonexty",
+            fillcolor="rgba(234,88,12,0.13)", name=name,
+            customdata=sd, hovertemplate="σ(x) = %{customdata:.2f}<extra></extra>",
+        )
+    )
+
+
+def _normal_pdf(grid, mean, sd):
+    return np.exp(-0.5 * ((grid - mean) / sd) ** 2) / (sd * np.sqrt(2 * np.pi))
+
+
+def _why_hist(rep, *, true_beta, sample_beta, observed, typical, half) -> go.Figure:
+    width = 2.0 * half / 50
+    edges = true_beta - half + width * np.arange(51)
+    edges = _common_edges([rep.betas], [true_beta], half / 4.5) if (
+        np.nanmin(rep.betas) < edges[0] or np.nanmax(rep.betas) > edges[-1]
+    ) else edges
+    fig = go.Figure(_hist_bars(rep.betas, edges, density=True, name="Empirical sampling distribution",
+                               color="#CBD5E1"))
+    grid = np.linspace(edges[0], edges[-1], 300)
+    if np.isfinite(observed) and observed > 0:
+        fig.add_trace(go.Scatter(x=grid, y=_normal_pdf(grid, true_beta, observed), mode="lines",
+                                 line=dict(color=ORANGE, width=3), name="Normal approximation using observed SE",
+                                 hovertemplate="Observed-SE normal<extra></extra>"))
+    if np.isfinite(typical) and typical > 0:
+        fig.add_trace(go.Scatter(x=grid, y=_normal_pdf(grid, true_beta, typical), mode="lines",
+                                 line=dict(color=BLUE, width=3, dash="dash"),
+                                 name="Normal approximation using classical SE",
+                                 hovertemplate="Classical-SE normal<extra></extra>"))
+    fig.add_vline(x=true_beta, line_color=ORANGE, line_width=1.6, line_dash="dot",
+                  annotation_text="true β₁", annotation_position="top left", annotation_font_size=11)
+    if np.isfinite(sample_beta):
+        fig.add_vline(x=sample_beta, line_color=INK, line_width=1.6, line_dash="dash",
+                      annotation_text="this sample", annotation_position="top right", annotation_font_size=11)
+    _layout(fig, title=f"Sampling distribution of {B_HAT} — {REPEATED_R:,} samples from this population",
+            x_title=f"Estimated slope {B_HAT}", y_title="Density", height=420)
+    fig.update_xaxes(range=[float(edges[0]), float(edges[-1])], autorange=False)
+    fig.update_layout(bargap=0, legend=dict(orientation="h", yanchor="top", y=-0.18, x=0, xanchor="left"),
+                      margin=dict(l=52, r=14, t=48, b=96))
+    return fig
+
+
+_CARD = (
+    '<div style="border:1px solid #E2E8F0;border-radius:10px;padding:0.55rem 0.75rem;background:#fff;">'
+    '<div style="font-size:0.78rem;color:#52606D;line-height:1.15rem;">{label}</div>'
+    '<div style="font-size:1.45rem;font-weight:720;color:{color};line-height:1.9rem;">{value}</div>'
+    '<div style="font-size:0.74rem;color:#64748B;line-height:1.05rem;">{note}</div></div>'
+)
+
+
+def _cards(items) -> str:
+    body = "".join(_CARD.format(label=l, value=v, color=c, note=n) for l, v, c, n in items)
+    return f'<div style="display:grid;grid-template-columns:1fr 1fr;gap:0.5rem;margin:0.2rem 0 0.4rem 0;">{body}</div>'
+
+
+def _goto_bootstrap() -> None:
+    st.session_state.sampling_inference_sub = "bootstrap"
+
+
+SYSTEMATIC_TOLERANCE = 0.05  # |typical − observed| / observed below this counts as agreement
 
 
 @st.fragment
@@ -258,28 +325,38 @@ def render_why_bootstrapping(population) -> None:
         st.latex(r"\text{Heteroscedasticity:}\quad \operatorname{Var}(\varepsilon_i\mid X_i)=\sigma_i^2")
     _md(
         '<p class="dist-hint">The simulator keeps the Students population\'s regression line and its residuals, '
-        "then redistributes the residual variance along X. The <b>average</b> error variance stays the same at "
-        "every level, so only <b>where</b> the noise sits changes.</p>"
+        "then redistributes the residual variance along X. For a given noise multiplier the <b>average</b> error "
+        "variance is the same at every heteroscedasticity setting, so only <b>where</b> the noise sits changes.</p>"
     )
     _scenario_controls("why", population)
+    show_band = st.toggle("Show theoretical error SD", key="bs_why_band")
+    scenario = _scenario()
     pop = _pop(population)
     idx = _sample_idx(population)
     x, y = pop.x[idx], pop.y[idx]
     n = int(idx.size)
     a, b, se = ols_rows(x, y)
     alpha, beta, se_classical = float(a[0]), float(b[0]), float(se[0])
-    rep = _repeated(pop, population.sha256, _scenario(), n)
+    # Repeated sampling from *this* (possibly heteroscedastic) scenario population.
+    rep = _repeated(pop, population.sha256, scenario, n)
+    grid = np.linspace(0.0, 10.0, 121)
+    sigma_grid = pop.error_sd(grid)
 
     left, mid = st.columns(2, gap="medium")
     with left:
+        band = (grid, pop.true_alpha + pop.true_beta * grid, sigma_grid) if show_band else None
         st.plotly_chart(
-            _sample_scatter(x, y, alpha, beta, title="One sample with its fitted line and residuals"),
+            _sample_scatter(x, y, alpha, beta, title="One sample with its fitted line and residuals", band=band),
             width="stretch", config=PLOTLY_CONFIG, key="bs_why_scatter",
         )
     with mid:
         fitted = alpha + beta * x
         resid = y - fitted
-        fig = go.Figure(
+        fig = go.Figure()
+        if show_band:
+            _add_band(fig, alpha + beta * grid, np.zeros_like(grid), sigma_grid,
+                      name="Theoretical error SD band: ± σ(x)")
+        fig.add_trace(
             go.Scatter(
                 x=fitted, y=resid, mode="markers",
                 marker=dict(color=BLUE_POINT, size=7, line=dict(color="white", width=0.6)),
@@ -287,85 +364,121 @@ def render_why_bootstrapping(population) -> None:
             )
         )
         fig.add_hline(y=0, line_color=GREY, line_dash="dash")
-        lim = 4.0 * float(_cfg()["noise"]) * pop.residual_sd * float(np.sqrt(pop.variance_weight.max()))
+        lim = 4.0 * pop.noise * pop.residual_sd * float(np.sqrt(pop.variance_weight.max()))
         _layout(fig, title="Residuals versus fitted values", x_title="Fitted value ŷ", y_title="Residual e = y − ŷ")
         fig.update_yaxes(range=[-lim, lim])
-        fig.update_layout(showlegend=False)
+        fig.update_layout(showlegend=show_band)
         st.plotly_chart(fig, width="stretch", config=PLOTLY_CONFIG, key="bs_why_resid")
+    if show_band:
+        _md(
+            '<p class="dist-hint">Shaded: the simulator\'s <b>theoretical error SD band</b>, ± σ(x) around the true '
+            "population line (left) and around zero (right). It shows how the error variance is spread along X — it "
+            "is not a confidence interval, nor the exact SD of the fitted residuals.</p>"
+        )
 
-    hist_col, read_col = st.columns([1.15, 1], gap="medium")
+    _md(
+        '<p class="dist-takeaway">Residual noise far from the mean of X has a greater impact on slope uncertainty '
+        "than residual noise near the mean of X. Two populations can have the same average error variance but very "
+        "different sampling variability of their estimated slopes.</p>"
+    )
+    f1, f2 = st.columns(2)
+    with f1:
+        _md('<p class="dist-note-heading">Under homoscedasticity</p>')
+        st.latex(r"\operatorname{Var}(\hat\beta_1\mid X)=\frac{\sigma^2}{S_{xx}}")
+        _md('<p class="dist-note-line">One common error variance σ² for every observation.</p>')
+    with f2:
+        _md('<p class="dist-note-heading">Under heteroscedasticity</p>')
+        st.latex(r"\operatorname{Var}(\hat\beta_1\mid X)=\frac{\sum_i \color{#EA580C}{(x_i-\bar x)^2}\,\sigma_i^2}{S_{xx}^2}")
+        _md(
+            '<p class="dist-note-line">Each σᵢ² is weighted by <b style="color:#EA580C">(xᵢ − x̄)²</b>: both the '
+            "<i>size</i> and the <i>location</i> of each observation's error variance matter.</p>"
+        )
+    _md(
+        '<p class="dist-hint">Both formulas assume conditionally uncorrelated errors; S<sub>xx</sub> = Σ(xᵢ − x̄)². '
+        "If every σᵢ² equals σ², the right-hand formula reduces to the left-hand one.</p>"
+    )
+
+    observed = rep.observed_se
+    typical = rep.typical_classical_se
+    homo = _repeated(_scenario_population(population, population.sha256, Scenario(scenario.noise, 0.0, "edges")),
+                     population.sha256, Scenario(scenario.noise, 0.0, "edges"), n)
+    half = max(5.0 * homo.observed_se, 4.0 * observed, 4.0 * typical)
+    hist_col, read_col = st.columns([1.2, 1], gap="medium")
     with hist_col:
-        betas = rep.betas
-        observed = rep.observed_se
-        edges = _common_edges([betas], [pop.true_beta], max(observed, rep.typical_classical_se))
-        fig = go.Figure(_hist_bars(betas, edges, density=False, name="Repeated samples", color=GREY))
-        fig.add_vline(x=pop.true_beta, line_color=ORANGE, line_width=2.4)
-        fig.add_vline(x=beta, line_color=BLUE, line_width=2, line_dash="dash")
-        _layout(fig, title=f"Sampling distribution of {B_HAT} ({REPEATED_R:,} population samples, n = {n})",
-                x_title=f"Estimated slope {B_HAT}", y_title="Frequency", height=360)
-        fig.update_layout(showlegend=False, bargap=0)
-        st.plotly_chart(fig, width="stretch", config=PLOTLY_CONFIG, key="bs_why_hist")
+        st.plotly_chart(
+            _why_hist(rep, true_beta=pop.true_beta, sample_beta=beta, observed=observed, typical=typical, half=half),
+            width="stretch", config=PLOTLY_CONFIG, key="bs_why_hist",
+        )
         _md(
             '<p class="dist-stat"><span class="pop">True β₁ (population) '
-            f"{pop.true_beta:.3f}</span><span>Mean {B_HAT} {_num(float(np.nanmean(betas)))}</span>"
-            f'<span class="est">This sample {_num(beta)}</span></p>'
+            f"{pop.true_beta:.3f}</span><span>Mean {B_HAT} {_num(float(np.nanmean(rep.betas)))}</span>"
+            f"<span>This sample {_num(beta)}</span></p>"
         )
     with read_col:
-        m = st.columns(2)
-        m[0].metric("Observed SE (simulation benchmark)", _num(observed),
-                    help=f"SD of {B_HAT} over {REPEATED_R:,} samples drawn from the population. Not available in real research.")
-        m[1].metric("Classical OLS SE (this sample)", _num(se_classical),
-                    help="s / √Sxx computed from the one sample on the left — what software reports.")
-        typical = rep.typical_classical_se
-        gap = 100.0 * (typical - observed) / observed if observed > 0 else float("nan")
-        m2 = st.columns(2)
-        m2[0].metric("Typical classical SE", _num(typical),
-                     help="Root-mean-square of the classical SE over the same repeated samples: what the formula reports on average.")
-        m2[1].metric("Formula vs truth", "—" if not np.isfinite(gap) else f"{gap:+.0f}%")
+        gap = (typical - observed) / observed if observed > 0 else float("nan")
+        ses = rep.classical_ses[np.isfinite(rep.classical_ses)]
+        lo, hi = (np.quantile(ses, [0.05, 0.95]) if ses.size else (np.nan, np.nan))
+        _md(
+            _cards([
+                ("Observed SE<br>(simulation benchmark)", _num(observed), ORANGE,
+                 f"SD of {B_HAT} over {REPEATED_R:,} population samples"),
+                ("Classical OLS SE<br>(this sample)", _num(se_classical), INK, "s / √S<sub>xx</sub> from one sample"),
+                ("Typical classical SE<br>(across samples)", _num(typical), BLUE,
+                 "root-mean-square over the same samples"),
+                ("Formula vs benchmark<br>(typical vs observed)", "—" if not np.isfinite(gap) else f"{gap:+.0%}",
+                 RED if np.isfinite(gap) and abs(gap) >= SYSTEMATIC_TOLERANCE else GREEN,
+                 "systematic discrepancy" if np.isfinite(gap) and abs(gap) >= SYSTEMATIC_TOLERANCE else "close agreement"),
+            ])
+        )
         if not np.isfinite(gap):
             verdict = ""
-        elif abs(gap) < 6:
-            verdict = "Here the classical formula is close to the true sampling variability."
+        elif abs(gap) < SYSTEMATIC_TOLERANCE:
+            verdict = ("<b>Close agreement:</b> on average the classical formula approximates the observed sampling "
+                       "variability well — the blue and orange curves nearly coincide.")
         elif gap < 0:
-            verdict = ("Here the classical formula <b>underestimates</b> the true sampling variability: "
-                       "intervals would be too narrow and p-values too small.")
+            verdict = ("<b>Underestimation:</b> the classical formula is systematically too small, so classical "
+                       "confidence intervals tend to be <b>too narrow</b> and p-values too small.")
         else:
-            verdict = ("Here the classical formula <b>overestimates</b> the true sampling variability: "
-                       "intervals would be too wide and tests too conservative.")
-        _md(f'<p class="dist-note-line">{verdict}</p>')
+            verdict = ("<b>Overestimation:</b> the classical formula is systematically too large, so classical "
+                       "confidence intervals tend to be <b>too wide</b> and tests too conservative.")
         _md(
-            '<p class="dist-note-line">Notice the histogram stays centred on the true slope at every '
-            "heteroscedasticity level: when E(ε | X) = 0, heteroscedasticity does <b>not</b> bias the OLS "
-            "coefficients. What breaks is the <b>standard error</b> — and with it the t-tests, p-values and "
-            "confidence intervals built on it.</p>"
-            '<p class="dist-note-line">Try “Larger at extreme X” and then “Larger near mean X”: the same '
-            "average noise makes the formula too optimistic in one case and too pessimistic in the other.</p>"
+            f'<p class="dist-note-line">{verdict}</p>'
+            '<p class="dist-note-line"><b>Systematic vs random:</b> the classical SE of a single sample also varies '
+            f"by chance — across these samples, 90% of them fall between {_num(lo)} and {_num(hi)}. One sample can "
+            "land above or below the benchmark by luck; the <i>typical</i> value reveals whether the formula itself "
+            "is biased.</p>"
+            '<p class="dist-note-line">The histogram stays centred on the true slope at every setting: when '
+            "E(ε | X) = 0, heteroscedasticity does <b>not</b> bias the OLS slope. It can invalidate the "
+            "<b>classical estimate of its uncertainty</b> — and with it t-tests, p-values and confidence intervals.</p>"
         )
 
-    with st.expander("How this works"):
-        st.latex(r"\operatorname{Var}(\hat\beta_1\mid X)=\frac{\sum_i (x_i-\bar x)^2\,\sigma_i^2}{S_{xx}^2},\qquad S_{xx}=\sum_i (x_i-\bar x)^2")
-        _md(
-            '<p class="dist-note-line">Each observation\'s error variance σᵢ² is weighted by (xᵢ − x̄)². '
-            "Observations far from the mean of X have more leverage on the slope, so noise located there "
-            "moves the slope more than the same noise near the centre.</p>"
-            '<p class="dist-note-line">If every σᵢ² equals σ², the numerator becomes σ²·S<sub>xx</sub> and the '
-            "formula collapses to the classical σ² / S<sub>xx</sub>. The classical formula effectively replaces "
-            "every σᵢ² by their <i>average</i> — fine when variance is constant, wrong when large variances "
-            "sit at high-leverage points (underestimate) or at low-leverage points (overestimate).</p>"
-        )
-        sigma2 = (float(_cfg()["noise"]) * pop.residual_sd) ** 2 * pop.variance_weight[idx]
+    with st.expander("How this works — the numbers for this sample"):
+        sigma2 = pop.error_sd(x) ** 2
         exact = conditional_slope_sd(x, sigma2)
         xc = x - x.mean()
         naive = float(np.sqrt(sigma2.mean() / (xc @ xc)))
         _md(
-            '<p class="dist-note-line">For the x-values of <i>this</i> sample (simulator knows each σᵢ²): '
-            f"exact SD(β̂₁ | X) = <b>{_num(exact)}</b>, while the constant-variance formula with the same "
-            f"average σ² gives <b>{_num(naive)}</b>.</p>"
+            '<p class="dist-note-line">The simulator knows each observation\'s true error variance σᵢ² = σ(xᵢ)². '
+            f"For the x-values of this sample, the general formula gives SD(β̂₁ | X) = <b>{_num(exact)}</b>, while "
+            f"the classical formula with the same <i>average</i> σ² gives <b>{_num(naive)}</b>. The difference comes "
+            "entirely from where the variance sits relative to x̄.</p>"
         )
+
     _md(
-        '<p class="dist-transition">In reality, we cannot repeatedly sample from the population. We only have '
-        "our original sample. Can we reconstruct the sampling distribution using this sample alone?</p>"
+        '<table style="width:100%;border-collapse:collapse;font-size:0.88rem;margin-top:0.6rem;">'
+        '<tr style="border-bottom:1px solid #CBD5E1;text-align:left;color:#12263a;">'
+        "<th>Method</th><th>Estimated SE</th><th>Available in real research?</th></tr>"
+        f'<tr style="border-bottom:1px solid #E2E8F0;"><td>Repeated population sampling</td><td><b>{_num(observed)}</b></td><td>Generally no</td></tr>'
+        f'<tr style="border-bottom:1px solid #E2E8F0;"><td>Classical formula from one sample</td><td><b>{_num(se_classical)}</b></td><td>Yes, but assumptions matter</td></tr>'
+        '<tr><td>Bootstrap from one sample</td><td><b>?</b></td><td>Yes</td></tr></table>'
     )
+    _md(
+        '<p class="dist-transition">In real research, we usually cannot observe the sampling distribution. We only '
+        "have one sample, and the classical standard-error formula may be unreliable. Can we estimate sampling "
+        "variability directly from this sample without assuming constant error variance?</p>"
+    )
+    if st.button("Discover Bootstrap Sampling →", key="bs_why_next", type="primary", on_click=_goto_bootstrap):
+        st.rerun(scope="app")
 
 
 # ── Page 5: Bootstrap Sampling ─────────────────────────────────────────────
