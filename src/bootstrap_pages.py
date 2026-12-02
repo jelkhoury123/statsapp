@@ -649,22 +649,36 @@ def _se_table_html(rows) -> str:
 SE_TOLERANCE = 0.05
 
 
-def _se_verdict(observed: float, classical: float, boot: float) -> str:
+def _se_verdict(observed: float, classical: float, boot: float, typical: float, level: float) -> str:
+    """Short guidance under the SE table.
+
+    The *systematic* shortcoming of the classical formula is judged from the repeated-sampling run
+    (its typical SE vs the benchmark), not from this one sample; this sample's gaps also contain
+    random estimation error, which affects both methods.
+    """
+    if level == 0:
+        return ("Under homoscedasticity, both methods generally provide similar estimates of slope uncertainty. "
+                "Now increase heteroscedasticity to its maximum level and select ‘Larger at extreme X’. Compare "
+                "both estimates against the population benchmark. Repeat with different original samples.")
     if not np.isfinite(boot):
         return "Resample to obtain a bootstrap SE and complete the table."
     tol = SE_TOLERANCE * observed
+    gap = (typical - observed) / observed
+    if abs(gap) < SE_TOLERANCE:
+        head = ("With this pattern, the classical formula shows little systematic error on average, so the "
+                "differences here mostly reflect random sampling variability.")
+    else:
+        head = (f"Across repeated samples, the classical formula systematically "
+                f"{'underestimates' if gap < 0 else 'overestimates'} uncertainty here (by about {abs(gap):.0%}).")
     err_c, err_b = abs(classical - observed), abs(boot - observed)
-    if err_c <= tol and err_b <= tol:
-        return "Both methods produce similar estimates of sampling uncertainty. Try increasing heteroscedasticity."
     if abs(err_c - err_b) <= tol:
-        return ("For this sample, both estimates are about equally close to the benchmark. "
-                "Bootstrap estimates also vary across original samples.")
-    if err_b < err_c:
-        direction = "underestimates" if classical < observed else "overestimates"
-        return (f"The classical formula {direction} uncertainty. "
-                "For this sample, bootstrap provides a closer estimate.")
-    return ("For this sample, the classical estimate is closer to the benchmark. "
-            "Bootstrap estimates also vary across original samples.")
+        tail = "For this sample, both estimates are about equally close to the benchmark."
+    elif err_b < err_c:
+        tail = "For this sample, bootstrap is closer, though its estimate also varies from one original sample to another."
+    else:
+        tail = ("For this sample, the classical estimate happens to be closer: bootstrap estimates vary randomly "
+                "across original samples.")
+    return f"{head} {tail}"
 
 
 def _goto_confidence() -> None:
@@ -799,12 +813,12 @@ def render_bootstrap_sampling(population) -> None:
     _md('<p class="dist-note-heading">Completing the comparison from Why Bootstrapping?</p>')
     _md(
         _se_table_html([
-            ("Population sampling", _num(observed), "Reference", ORANGE),
-            ("Classical OLS", _num(se_classical), _pct(se_classical, observed), "#64748B"),
-            ("Bootstrap", _num(boot_se), _pct(boot_se, observed), BLUE),
+            ("Population sampling", _num(observed, 4), "Reference", ORANGE),
+            ("Classical OLS", _num(se_classical, 4), _pct(se_classical, observed), "#64748B"),
+            ("Bootstrap", _num(boot_se, 4), _pct(boot_se, observed), BLUE),
         ])
     )
-    _md(f'<p class="dist-note-line">{_se_verdict(observed, se_classical, boot_se)}</p>')
+    _md(f'<p class="dist-note-line">{_se_verdict(observed, se_classical, boot_se, rep.typical_classical_se, float(_cfg()["level"]))}</p>')
 
     with st.expander("How is the bootstrap SE calculated?"):
         st.latex(r"\widehat{SE}_{boot}=\sqrt{\frac{1}{B-1}\sum_{b=1}^{B}\left(\hat\beta_{1,b}^{*}-\bar\beta_1^{*}\right)^2}")
