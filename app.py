@@ -1969,6 +1969,158 @@ p.fit-why-step-title {
     white-space: nowrap;
 }
 .dist-formula .se-key { font-weight: 780; }
+.se-summary {
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+    gap: 0.75rem;
+    margin: 0.65rem 0 1rem;
+    align-items: stretch;
+}
+.se-summary-panel {
+    box-sizing: border-box;
+    min-width: 0;
+    padding: 0.9rem 1rem;
+    border: 1px solid #DCE4ED;
+    border-radius: 10px;
+    background: #FFFFFF;
+}
+.se-summary-panel.estimate {
+    border-left: 4px solid #2457E6;
+    background: #F8FAFF;
+}
+.se-summary-panel.meaning {
+    border-left: 4px solid #16A37A;
+    background: #F7FCFA;
+}
+.se-summary-eyebrow {
+    margin: 0 0 0.2rem;
+    color: #64748B;
+    font-size: 0.68rem;
+    font-weight: 750;
+    letter-spacing: 0.08em;
+}
+.se-summary-title {
+    margin: 0 0 0.6rem;
+    color: #12263A;
+    font-size: 0.98rem;
+    font-weight: 750;
+}
+.se-summary-equation {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: center;
+    gap: 0.2rem 0.4rem;
+    margin: 0 0 0.65rem;
+    padding: 0.55rem 0.65rem;
+    border: 1px solid #DBEAFE;
+    border-radius: 7px;
+    background: #FFFFFF;
+    color: #1E3A8A;
+    font-size: 0.96rem;
+    font-weight: 700;
+    text-align: center;
+}
+.se-summary-equation strong {
+    color: #1D4ED8;
+    font-size: 1.25rem;
+    font-variant-numeric: tabular-nums;
+}
+.se-summary-factors {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.5rem;
+}
+.se-summary-factor {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.15rem 0.4rem;
+    padding: 0.45rem 0.55rem;
+    border: 1px solid #E2E8F0;
+    border-radius: 7px;
+    background: #FFFFFF;
+}
+.se-summary-factor span {
+    flex-basis: 100%;
+    color: #64748B;
+    font-size: 0.76rem;
+}
+.se-summary-factor strong {
+    color: #1F2937;
+    font-size: 0.95rem;
+    font-variant-numeric: tabular-nums;
+}
+.se-summary-factor small {
+    color: #64748B;
+    font-size: 0.72rem;
+}
+.se-summary-copy {
+    margin: 0;
+    color: #334155;
+    font-size: 0.88rem;
+    line-height: 1.45;
+}
+.se-summary-guides {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.4rem;
+    margin-top: 0.7rem;
+}
+.se-summary-guides span {
+    padding: 0.45rem 0.55rem;
+    border: 1px solid #DDEEE7;
+    border-radius: 7px;
+    background: #FFFFFF;
+    color: #475569;
+    font-size: 0.76rem;
+    line-height: 1.35;
+}
+.se-summary-guides strong {
+    color: #145B49;
+}
+.se-summary-validation {
+    margin-top: 0.75rem;
+    padding-top: 0.65rem;
+    border-top: 1px solid #DCE8E2;
+}
+.se-summary-values {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem 0.9rem;
+    color: #475569;
+    font-size: 0.8rem;
+}
+.se-summary-values strong {
+    color: #1D4ED8;
+    font-variant-numeric: tabular-nums;
+}
+.se-summary-validation .se-summary-copy {
+    margin-top: 0.35rem;
+    color: #64748B;
+    font-size: 0.78rem;
+}
+.se-summary-empty {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+    margin: 0.65rem 0 1rem;
+    padding: 0.9rem 1rem;
+    border: 1px solid #DBEAFE;
+    border-left: 4px solid #2457E6;
+    border-radius: 9px;
+    background: #F8FAFF;
+    color: #475569;
+    font-size: 0.85rem;
+}
+.se-summary-empty strong {
+    color: #12263A;
+    font-size: 0.92rem;
+}
+.st-key-dist_layout [data-testid="stMarkdownContainer"]:has(.se-summary),
+.st-key-dist_layout [data-testid="stMarkdownContainer"]:has(.se-summary-empty) {
+    margin-bottom: 0 !important;
+}
 .mr-head { margin: 0 0 0.3rem 0; font-size: 1.15rem; font-weight: 750; color: #12263a; }
 .mr-note { margin: 0.2rem 0; font-size: 0.9rem; line-height: 1.35rem; color: #374151; }
 .t-understand-head { margin: 0 0 0.3rem 0; font-size: 1.05rem; font-weight: 760; color: #12263a; }
@@ -2152,6 +2304,9 @@ p.fit-why-step-title {
         height: auto !important;
         max-height: none !important;
         overflow: visible;
+    }
+    .se-summary {
+        grid-template-columns: 1fr;
     }
     .st-key-dist_scatter,
     .st-key-dist_beta {
@@ -4430,40 +4585,65 @@ def _se_intervals_html(benchmark_se, repeated_sd, estimated) -> str:
 
 
 def _se_summary_html(error, display_experiment) -> str:
-    """Compact formula panel + three values + one takeaway, plus (once
-    repeated samples exist at the same noise level and n) a two-line
-    comparison against the empirical sampling distribution. Replaces the
-    old ingredient cards and three-metric-card discovery panel.
-    """
+    """Show the one-sample calculation beside its interpretation."""
     if error is None or error.residual_sd is None or error.sxx is None or error.se_beta is None:
-        return '<p class="dist-hint">Draw a sample above to see the standard-error calculation.</p>'
+        return (
+            '<div class="se-summary-empty"><strong>Start with one sample</strong>'
+            "<span>Draw a sample above to calculate its slope standard error "
+            "from residual scatter and the spread of the study hours.</span></div>"
+        )
     residual = f"{error.residual_sd:.3f}"
     sxx_text = f"{error.sxx:.2f}"
     se_text = _dist_number(error.se_beta)
     html = (
-        '<p class="dist-formula">'
-        f'<span class="se-key">SE({_BETA_HAT}) = s / √S<sub>xx</sub> = '
-        f"{residual} / √{sxx_text} = "
-        f'<span class="se-final">{se_text}</span></span></p>'
-        '<p class="dist-stat">'
-        f"<span>Residual SD: <b>{residual}</b> exam points</span>"
-        f"<span>Spread of X: S<sub>xx</sub> = <b>{sxx_text}</b> hours²</span>"
-        f"<span>Estimated slope SE: <b>{se_text}</b> exam points/hour</span>"
-        "</p>"
-        '<p class="dist-takeaway">More residual scatter increases slope '
-        "uncertainty. More spread in X or more observations reduces it.</p>"
+        '<div class="se-summary">'
+        '<section class="se-summary-panel estimate">'
+        '<p class="se-summary-eyebrow">ONE-SAMPLE CALCULATION</p>'
+        '<p class="se-summary-title">Estimated uncertainty in the slope</p>'
+        '<div class="se-summary-equation">'
+        f"<span>SE({_BETA_HAT})</span><span>=</span>"
+        "<span>s / √S<sub>xx</sub></span><span>=</span>"
+        f"<span>{residual} / √{sxx_text}</span><span>=</span>"
+        f"<strong>{se_text}</strong></div>"
+        '<div class="se-summary-factors">'
+        '<div class="se-summary-factor"><span>Residual SD, s</span>'
+        f"<strong>{residual}</strong><small>exam points</small></div>"
+        '<div class="se-summary-factor"><span>Spread in study hours, S<sub>xx</sub></span>'
+        f"<strong>{sxx_text}</strong><small>hours²</small></div>"
+        "</div></section>"
+        '<section class="se-summary-panel meaning">'
+        '<p class="se-summary-eyebrow">HOW TO READ IT</p>'
+        '<p class="se-summary-title">What does this SE tell us?</p>'
+        '<p class="se-summary-copy">It estimates how much the fitted slope '
+        f"would vary across repeated random samples: about <strong>{se_text}</strong> "
+        "exam points per additional study hour.</p>"
+        '<div class="se-summary-guides">'
+        '<span><strong>More residual noise</strong><br>increases the SE</span>'
+        '<span><strong>More spread in X or a larger sample</strong><br>reduces the SE</span>'
+        "</div>"
     )
     observed_sd = estimate_sd(display_experiment.betas)
     if observed_sd is not None:
         html += (
-            '<p class="dist-stat compare">'
-            f'<span>Observed SD of simulated slopes: <span class="est">{_dist_number(observed_sd)}</span></span><br>'
-            f'<span>Estimated SE from one sample: <span class="est">{se_text}</span></span>'
-            "</p>"
-            '<p class="dist-hint">Repeated sampling reveals the variability of '
-            "slope estimates. The standard-error formula estimates that "
-            "variability using only one sample.</p>"
+            '<div class="se-summary-validation">'
+            '<p class="se-summary-eyebrow">CHECK AGAINST REPEATED SAMPLING</p>'
+            '<div class="se-summary-values">'
+            f"<span>Observed SD of slopes: <strong>{_dist_number(observed_sd)}</strong></span>"
+            f"<span>One-sample SE: <strong>{se_text}</strong></span>"
+            "</div>"
+            '<p class="se-summary-copy">These should be similar: the formula '
+            "estimates the repeated-sample spread using just this one sample.</p>"
+            "</div>"
         )
+    else:
+        html += (
+            '<div class="se-summary-validation">'
+            '<p class="se-summary-copy">Draw repeated samples in '
+            "Sampling Variability to compare this estimate with the observed "
+            "spread of the slopes.</p>"
+            "</div>"
+        )
+    html += "</section></div>"
     return html
 
 
