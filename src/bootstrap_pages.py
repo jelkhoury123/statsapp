@@ -46,6 +46,7 @@ RED = "#DC2626"
 BS_SAMPLE_SIZES = [20, 30, 50, 100, 200, 500]
 REPEATED_R = 2000
 REPEATED_SEED = 20261202
+COVERAGE_B = 500  # bootstrap replications within each coverage sample
 CHART_H = 430
 B_HAT = "β̂₁"
 
@@ -907,26 +908,92 @@ def _coverage_figure(result, shown: int) -> go.Figure:
     fig.update_layout(template="plotly_white", height=max(320, 8 * shown + 80), font=dict(family=FONT, color=INK, size=12),
                       margin=dict(l=52, r=14, t=40, b=40), paper_bgcolor="white", plot_bgcolor="white")
     fig.update_yaxes(title_text="Sample number", row=1, col=1, autorange="reversed", gridcolor=GRID)
-    fig.update_xaxes(title_text="Slope", gridcolor=GRID)
+    fig.update_xaxes(title_text="Slope", gridcolor=GRID, matches="x")  # identical horizontal scales
     return fig
+
+
+def _ci_hist(slopes, *, low, high, level, beta0, true_beta, se_ref) -> go.Figure:
+    """Bootstrap histogram: central `level` region in blue, excluded tails in light grey."""
+    s = np.asarray(slopes, dtype=np.float64)
+    s = s[np.isfinite(s)]
+    edges = _common_edges([s], [beta0], se_ref)
+    counts, _ = np.histogram(s, bins=edges)
+    mids = (edges[:-1] + edges[1:]) / 2
+    width = float(edges[1] - edges[0])
+    inside = (mids >= low) & (mids <= high)
+    fig = go.Figure()
+    for mask, colour, name in ((~inside, "#CBD5E1", "Excluded tails"), (inside, BLUE, f"Central {level:.0%}")):
+        fig.add_trace(go.Bar(x=mids[mask], y=counts[mask], width=width * 0.92, name=name,
+                             marker=dict(color=colour, line=dict(width=0)),
+                             hovertemplate=f"{name}<br>%{{x:.3f}}<br>Count %{{y}}<extra></extra>"))
+    tail = f"{(1 - level) / 2 * 100:g}%"
+    if np.isfinite(low):
+        for v, pos in ((low, "top left"), (high, "top right")):
+            fig.add_vline(x=v, line_color=MUTED, line_dash="dot", line_width=1.8, annotation_text=f"{v:.3f}",
+                          annotation_position=pos, annotation_font=dict(size=11, color=MUTED))
+        for x0, text, anchor in ((low, f"{tail} ◂", "right"), ((low + high) / 2, f"{level:.0%}", "center"),
+                                 (high, f"▸ {tail}", "left")):
+            fig.add_annotation(x=x0, y=1.0, xref="x", yref="paper", yanchor="bottom", xanchor=anchor, text=f"<b>{text}</b>",
+                               showarrow=False, font=dict(size=12, color=BLUE if anchor == "center" else MUTED))
+    fig.add_vline(x=beta0, line_color=INK, line_dash="dash", line_width=2)
+    if true_beta is not None:
+        fig.add_vline(x=true_beta, line_color=ORANGE, line_width=2.4)
+    _layout(fig, title=f"Bootstrap distribution with its central {level:.0%}", x_title=f"Bootstrap slope {B_HAT}*",
+            y_title="Bootstrap samples", height=400)
+    fig.update_layout(showlegend=False, bargap=0, barmode="overlay", margin=dict(t=72))
+    return fig
+
+
+def _goto_ttest() -> None:
+    st.session_state.main_lab_tab = "ttest"
+    st.session_state.main_lab_lesson_tab = "ttest"
+
+
+_CI_B_OPTIONS = [1000, 2000, 5000]
+
+
+def _sync_ci_B(token, shared_n: int | None) -> list[int]:
+    """Options for the B slider; on entry (new sample or new shared slopes) snap it to the shared count."""
+    options = sorted(set(_CI_B_OPTIONS + ([shared_n] if shared_n else [])))
+    sync = (token, shared_n)
+    if st.session_state.get("bs_ci_B_sync") != sync:
+        st.session_state.bs_ci_B_sync = sync
+        st.session_state.bs_ci_B = shared_n or 2000
+    elif st.session_state.get("bs_ci_B") not in options:
+        st.session_state.bs_ci_B = 2000
+    return options
+
+
+_COVERAGE_STEPS = (
+    '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:0.4rem;margin:0.2rem 0 0.4rem 0;'
+    'font-size:0.86rem;color:#1E3A8A;">'
+    + '<span style="color:#94A3B8;">→</span>'.join(
+        f'<span style="border:1px solid #BFDBFE;background:#EFF6FF;border-radius:8px;padding:0.2rem 0.6rem;">'
+        f"<b>{text}</b></span>"
+        for text in ["Draw a new population sample", "Calculate both confidence intervals",
+                     "Check whether they contain the true slope", "Repeat"]
+    )
+    + "</div>"
+)
 
 
 @st.fragment
 def render_confidence_intervals(population) -> None:
     _md(
-        '<p class="dist-intro">From a bootstrap distribution to a range of plausible slopes</p>'
-        '<p class="dist-note-line">The bootstrap distribution tells us how much the slope would vary from sample to '
-        "sample. A <b>percentile confidence interval</b> keeps its central part:</p>"
+        '<p class="dist-intro">How can we turn sampling uncertainty into a confidence interval?</p>'
+        '<p class="dist-note-line">We have estimated the variability of the slope using one sample. We can now use '
+        "this information to construct a range of plausible values for the true population slope.</p>"
+        '<ul class="dist-learned-list">'
+        "<li><b>Classical method:</b> start from the estimated slope and extend in both directions using its "
+        "estimated standard error and a Student's t critical value.</li>"
+        "<li><b>Bootstrap percentile method:</b> retain the central portion of the bootstrap distribution.</li></ul>"
     )
-    st.latex(r"CI^{bootstrap}_{95\%}=\left[\,Q_{0.025},\;Q_{0.975}\,\right]\qquad\text{vs.}\qquad "
-             r"CI^{classical}_{95\%}=\hat\beta_1\pm t_{0.975,\,n-2}\,\widehat{SE}(\hat\beta_1)")
+    with st.expander("How are the two intervals calculated?"):
+        st.latex(r"CI^{classical}=\hat\beta_1\pm t_{1-\alpha/2,\,n-2}\,\widehat{SE}(\hat\beta_1)"
+                 r"\qquad\qquad CI^{bootstrap}=\left[\,Q_{\alpha/2},\;Q_{1-\alpha/2}\,\right]")
+        st.caption("α = 1 − confidence level. Q are empirical quantiles of the B bootstrap slopes (no normal "
+                   "approximation).")
     _scenario_controls("ci", population, draw_label="Draw another original sample")
-    opts = st.container(horizontal=True, vertical_alignment="bottom", gap="small")
-    with opts:
-        level = st.segmented_control("Confidence level", options=[0.90, 0.95, 0.99], default=0.95,
-                                     format_func=lambda v: f"{v:.0%}", key="bs_ci_conf") or 0.95
-        B = st.select_slider("Bootstrap resamples (B)", options=[1000, 2000, 5000], value=2000, key="bs_ci_B", width=220)
-        reveal = st.toggle("Reveal true population slope", key="bs_ci_reveal")
 
     pop = _pop(population)
     idx = _sample_idx(population)
@@ -934,40 +1001,49 @@ def render_confidence_intervals(population) -> None:
     n = int(idx.size)
     token = _token(population, idx)
     shared = st.session_state.get("bs_boot")
-    shared_slopes = None if shared is None or shared["token"] != token else shared["slopes"]
-    if shared_slopes is not None and int(np.isfinite(shared_slopes).sum()) >= 1000:
+    shared_slopes = None
+    if shared is not None and shared["token"] == token:
+        finite = shared["slopes"][np.isfinite(shared["slopes"])]
+        if finite.size >= 1000:
+            shared_slopes = finite
+    options = _sync_ci_B(token, None if shared_slopes is None else int(shared_slopes.size))
+
+    opts = st.container(horizontal=True, vertical_alignment="bottom", gap="small")
+    with opts:
+        level = st.segmented_control("Confidence level", options=[0.90, 0.95, 0.99], default=0.95,
+                                     format_func=lambda v: f"{v:.0%}", key="bs_ci_conf") or 0.95
+        B = st.select_slider("Bootstrap resamples (B)", options=options, key="bs_ci_B",
+                             format_func=lambda v: f"{v:,}", width=240)
+        reveal = st.toggle("Reveal true population slope", key="bs_ci_reveal")
+
+    if shared_slopes is not None and int(B) == shared_slopes.size:
         # Continue the Bootstrap Sampling experiment: same sample, same bootstrap slopes.
         slopes = shared_slopes
         st.caption(f"Using the {slopes.size:,} bootstrap slopes you generated in Bootstrap Sampling for this sample.")
     else:
         slopes = _ci_slopes(x, y, token, int(B))
+        slopes = slopes[np.isfinite(slopes)]
     a0, b0, se0 = ols_rows(x, y)
     beta0, se_classical = float(b0[0]), float(se0[0])
-    low_b, high_b = percentile_ci(slopes, float(level))
-    low_c, high_c = (float(v[0]) for v in classical_ci(b0, se0, n, float(level)))
+    level = float(level)
+    low_b, high_b = percentile_ci(slopes, level)
+    low_c, high_c = (float(v[0]) for v in classical_ci(b0, se0, n, level))
     pct = f"{level:.0%}"
-    tail = round((1 - float(level)) / 2, 4)
+    tail = f"{(1 - level) / 2 * 100:g}%"
 
     left, right = st.columns([1.2, 1], gap="medium")
     with left:
-        edges = _common_edges([slopes], [beta0], max(bootstrap_se(slopes), se_classical))
-        fig = go.Figure(_hist_bars(slopes, edges, density=False, name="Bootstrap slopes", color=BLUE))
-        if np.isfinite(low_b):
-            fig.add_vrect(x0=low_b, x1=high_b, fillcolor="rgba(29,78,216,0.10)", line_width=0)
-            for v, lab in ((low_b, f"Q{tail:g}"), (high_b, f"Q{1 - tail:g}")):
-                fig.add_vline(x=v, line_color=MUTED, line_dash="dot", line_width=1.8,
-                              annotation_text=lab, annotation_position="top")
-        fig.add_vline(x=beta0, line_color=INK, line_dash="dash", line_width=2)
-        if reveal:
-            fig.add_vline(x=pop.true_beta, line_color=ORANGE, line_width=2.4)
-        _layout(fig, title=f"Bootstrap distribution with its central {pct}", x_title=f"Bootstrap slope {B_HAT}*",
-                y_title="Bootstrap samples", height=400)
-        fig.update_layout(showlegend=False, bargap=0)
-        st.plotly_chart(fig, width="stretch", config=PLOTLY_CONFIG, key="bs_ci_hist")
+        st.plotly_chart(
+            _ci_hist(slopes, low=low_b, high=high_b, level=level, beta0=beta0,
+                     true_beta=pop.true_beta if reveal else None, se_ref=max(bootstrap_se(slopes), se_classical)),
+            width="stretch", config=PLOTLY_CONFIG, key="bs_ci_hist",
+        )
+        st.caption(f"We sort the {slopes.size:,} bootstrap slopes, exclude the lowest {tail} and highest {tail}, "
+                   "and use the resulting percentile boundaries as our confidence interval.")
         _md(
-            '<p class="dist-stat" style="height:auto;overflow:visible;flex-wrap:wrap;white-space:normal;row-gap:0.15rem;column-gap:1rem;">'
-            f"<span>Sample {B_HAT} = {_num(beta0)}</span>"
-            f'<span class="est">Bootstrap {pct} CI [{_num(low_b)}, {_num(high_b)}]</span>'
+            _STAT_WRAP
+            + f"<span>Sample {B_HAT} = {_num(beta0)} (dashed)</span>"
+            + f'<span class="est">Bootstrap {pct} CI [{_num(low_b)}, {_num(high_b)}]</span>'
             + (f'<span class="pop">True β₁ = {pop.true_beta:.3f}</span>' if reveal else "")
             + "</p>"
         )
@@ -982,33 +1058,53 @@ def render_confidence_intervals(population) -> None:
         m[0].metric(f"Classical {pct} CI", f"[{_num(low_c)}, {_num(high_c)}]", help=f"Width {_num(high_c - low_c)}")
         m[1].metric(f"Bootstrap {pct} CI", f"[{_num(low_b)}, {_num(high_b)}]", help=f"Width {_num(high_b - low_b)}")
         _md(
-            '<p class="dist-note-line">The classical interval assumes constant error variance (and roughly normal '
-            "errors); the percentile interval reads the limits directly off the bootstrap distribution. With "
-            "constant variance they are usually close; under heteroscedasticity they can differ noticeably.</p>"
+            '<ul class="dist-learned-list">'
+            f"<li><b>Classical:</b> {B_HAT} ± critical value × estimated SE.</li>"
+            "<li><b>Bootstrap:</b> lower and upper empirical percentiles.</li></ul>"
         )
+        if float(_cfg()["level"]) == 0:
+            note = "Under constant error variance, the two methods generally produce similar intervals."
+        else:
+            w_c, w_b = high_c - low_c, high_b - low_b
+            rel = (w_c - w_b) / w_b if np.isfinite(w_b) and w_b > 0 else float("nan")
+            here = ("" if not np.isfinite(rel) else
+                    f" Here it is {abs(rel):.0%} {'narrower' if rel < 0 else 'wider'} than the bootstrap interval.")
+            note = ("Under heteroscedasticity, the classical interval may be too narrow or too wide, because its SE "
+                    f"formula assumes constant error variance.{here} The bootstrap interval also varies from sample "
+                    "to sample.")
+        _md(f'<p class="dist-note-line">{note}</p>')
+        with st.expander("Assumptions behind each interval"):
+            _md('<p class="dist-note-line"><b>Classical t interval:</b> independent observations, errors with '
+                "constant variance, and approximately normal errors (or a large n).</p>"
+                '<p class="dist-note-line"><b>Bootstrap percentile interval:</b> independent random sampling of '
+                "(X, Y) pairs and a sample large enough to represent the population. It does not assume constant "
+                "variance, but its coverage is only approximate, especially for small n.</p>")
 
     st.divider()
-    _md(
-        '<p class="dist-intro">What does “95% confidence” actually mean?</p>'
-        '<p class="dist-note-line">A confidence level describes the <b>procedure</b>, not one interval. Repeat '
-        "the whole study many times — new original sample, new intervals — and count how often the intervals "
-        "capture the true slope. Change the sample size or heteroscedasticity above and run it again.</p>"
-    )
+    _md(f'<p class="dist-intro">What does “{pct} confidence” actually mean?</p>')
+    _md(_COVERAGE_STEPS)
     run_row = st.container(horizontal=True, vertical_alignment="bottom", gap="small")
     with run_row:
-        samples = st.select_slider("Independent original samples", options=[50, 100, 200], value=100,
+        samples = st.select_slider("Independent population samples", options=[50, 100, 200], value=100,
                                    key="bs_ci_cov_samples", width=240)
         run = st.button("Run coverage experiment", key="bs_ci_cov_run", type="primary")
-    cov_key = (_scenario(), n, float(level), int(samples), population.sha256)
+    _md(
+        '<ul class="dist-learned-list" style="font-size:0.86rem;">'
+        "<li><b>Homoscedasticity:</b> compare both methods under constant error variance.</li>"
+        "<li><b>Heteroscedasticity at extreme X:</b> do classical intervals become too narrow?</li>"
+        "<li><b>Heteroscedasticity near mean X:</b> do classical intervals become too wide?</li></ul>"
+    )
+    cov_key = (_scenario(), n, level, int(samples), population.sha256)
     cached = st.session_state.get("bs_ci_cov")
     if run:
         with st.spinner("Drawing samples and bootstrapping each one…"):
-            result = coverage_experiment(pop, n, int(samples), 500, float(level),
+            result = coverage_experiment(pop, n, int(samples), COVERAGE_B, level,
                                          seed=zlib.crc32(repr((cov_key, time.time_ns())).encode()))
         cached = (cov_key, result)
         st.session_state.bs_ci_cov = cached
     if cached is None or cached[0] != cov_key:
-        st.caption("Press “Run coverage experiment” (each original sample is bootstrapped with B = 500).")
+        st.caption(f"Each of the {int(samples)} independent population samples gets its own classical interval and "
+                   f"its own bootstrap interval (B = {COVERAGE_B} replications within that sample).")
     else:
         result = cached[1]
         c = st.columns(3)
@@ -1017,16 +1113,22 @@ def render_confidence_intervals(population) -> None:
         c[2].metric("Bootstrap percentile coverage", f"{result.bootstrap_rate:.0%}")
         shown = min(int(samples), 100)
         st.plotly_chart(_coverage_figure(result, shown), width="stretch", config=PLOTLY_CONFIG, key="bs_ci_cov_fig")
+        moe = 1.96 * np.sqrt(level * (1 - level) / int(samples))
         _md(
-            f'<p class="dist-hint">Showing the first {shown} of {int(samples)} samples. Green intervals contain the '
-            "true slope (orange line); red ones miss it. Coverage is estimated from a finite number of samples, so "
-            "it fluctuates by a few percentage points from run to run.</p>"
+            f'<p class="dist-hint">Showing the first {shown} of {int(samples)} samples; both methods use the same '
+            "samples. Green intervals contain the true slope (orange line); red ones miss it. With "
+            f"{int(samples)} samples, observed coverage fluctuates by roughly ±{moe:.0%} around its true value. "
+            f"B = {COVERAGE_B} is the number of bootstrap replications <i>within</i> each sample, not the number "
+            "of samples. Bootstrap percentile coverage is itself approximate, particularly for small n.</p>"
         )
     _md(
-        '<p class="dist-takeaway">A 95% confidence level is the long-run success rate of the method. Once an '
-        "interval is computed, the fixed true slope is either inside it or not — the 95% is not the probability "
-        "that this particular interval contains β₁.</p>"
-        '<p class="dist-note-line">Both methods are approximations: with small n, or with strong '
-        "heteroscedasticity, their coverage can fall below the nominal level, and the classical interval "
-        "suffers most when its constant-variance assumption is violated.</p>"
+        f'<p class="dist-takeaway">A {pct} confidence level is the long-run success rate of the method. Once an '
+        "interval is computed, the fixed true slope is either inside it or not — the "
+        f"{pct} is not the probability that this particular interval contains β₁.</p>"
     )
+    _md(
+        '<p class="dist-transition">We can now construct a range of plausible values for the true slope. But what '
+        "if we want to test a specific hypothesis, such as whether the slope is zero?</p>"
+    )
+    if st.button("Discover Hypothesis Testing →", key="bs_ci_next", type="primary", on_click=_goto_ttest):
+        st.rerun(scope="app")
