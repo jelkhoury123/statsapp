@@ -685,6 +685,36 @@ div[data-testid="stMetricValue"] { font-variant-numeric: tabular-nums; }
     font-size: 0.82rem !important;
     color: #6b7280 !important;
 }
+/* Expanded explanations and tables need normal document flow. The fixed
+   intro height is for the compact chart view only; keeping it active while
+   an expander is open makes the expanded content overlap the workspace. */
+.st-key-intro_layout:has(details[open]) {
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+}
+.st-key-intro_layout:has(details[open]) > [data-testid="stVerticalBlock"],
+.st-key-intro_layout:has(details[open]) .st-key-intro_workspace,
+.st-key-intro_layout:has(details[open]) .st-key-intro_workspace [data-testid="stHorizontalBlock"],
+.st-key-intro_layout:has(details[open]) .st-key-intro_workspace [data-testid="stColumn"],
+.st-key-intro_layout:has(details[open]) .st-key-intro_workspace [data-testid="stColumn"] > [data-testid="stVerticalBlock"] {
+    height: auto !important;
+    max-height: none !important;
+}
+.st-key-intro_layout:has(details[open]) .st-key-intro_chart_frame,
+.st-key-intro_layout:has(details[open]) .st-key-intro_chart,
+.st-key-intro_layout:has(details[open]) .st-key-intro_data {
+    height: 360px !important;
+    max-height: 360px !important;
+}
+.st-key-intro_layout:has(details[open]) .st-key-intro_workspace [data-testid="stLayoutWrapper"]:has(.st-key-intro_data) {
+    height: 360px !important;
+    max-height: 360px !important;
+    overflow: hidden !important;
+}
+.st-key-intro_layout:has(details[open]) [data-testid="stExpander"] {
+    flex: none !important;
+}
 .st-key-intro_data [data-testid="stTextInput"] input,
 .st-key-intro_data [data-baseweb="select"] > div,
 .st-key-intro_data [data-testid="stNumberInput"] input {
