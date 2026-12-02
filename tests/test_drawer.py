@@ -284,9 +284,13 @@ def test_sampling_inference_navigation_includes_bootstrap():
         "one_sample",
         "repeated",
         "estimate_se",
+        "why_bootstrap",
         "bootstrap",
+        "confidence",
     ]
-    assert SAMPLING_INFERENCE_SUB_LABELS["bootstrap"] == "Bootstrap & Confidence Intervals"
+    assert SAMPLING_INFERENCE_SUB_LABELS["why_bootstrap"] == "Why Bootstrapping?"
+    assert SAMPLING_INFERENCE_SUB_LABELS["bootstrap"] == "Bootstrap Sampling"
+    assert SAMPLING_INFERENCE_SUB_LABELS["confidence"] == "Confidence Intervals"
 
 
 def test_dataset_status_line_format():
