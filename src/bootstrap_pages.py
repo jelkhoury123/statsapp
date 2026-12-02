@@ -688,10 +688,10 @@ def render_bootstrap_sampling(population) -> None:
             "It gives the benchmark SE in this simulator, but is generally impractical or unavailable in real "
             "research, where we only observe one sample.</p>"
             '<p class="dist-note-line"><b>Bootstrap sampling</b> draws n rows from the <i>original sample</i>, '
-            "<b>with replacement</b>. Whole (xᵢ, yᵢ) pairs are copied, so the relationship between X and Y — and "
-            "the way the spread of Y changes with X — is preserved (pairs bootstrap). The classical formula and the "
-            "bootstrap both use only the one sample, so both are available in practice; the classical formula "
-            "additionally relies on constant error variance.</p>"
+            "<b>with replacement</b>. Entire (xᵢ, yᵢ) pairs are resampled, preserving the empirical relationship "
+            "between X and Y.</p>"
+            '<p class="dist-note-line">Unlike the classical SE formula, pairs bootstrap does not assume constant '
+            "error variance.</p>"
         )
     _md(_toy_example_html())
     redraw = _scenario_controls("boot", population, draw_label="Draw another original sample")
@@ -818,7 +818,8 @@ def render_bootstrap_sampling(population) -> None:
     with st.expander("Why does bootstrap handle heteroscedasticity?"):
         _md('<p class="dist-note-line">The classical SE formula uses one common estimate of the error variance. '
             "The pairs bootstrap resamples entire (X, Y) observations, so it keeps the empirical link between X "
-            "and the dispersion of Y. Provided the observations are independent draws from the population "
+            "and the dispersion of Y: each resampled row brings its own residual at its own X, so wherever the "
+            "errors are larger in the sample, they stay larger in every bootstrap sample. Provided the observations are independent draws from the population "
             "(independent random sampling), it estimates the slope's sampling variability consistently without "
             "assuming constant error variance.</p>"
             f'<p class="dist-note-line">It does <b>not</b> remove heteroscedasticity or change {B_HAT}; it only '
